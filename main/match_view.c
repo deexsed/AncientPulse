@@ -1,0 +1,283 @@
+#include "match_view.h"
+
+#include <string.h>
+#include "icons.h"
+
+static const int64_t SUMMARY_US = INT64_C(12000000);
+static const int64_t PULSE_US = INT64_C(480000);
+static const int64_t CONTINUITY_US = INT64_C(8000000);
+static const farm_minute_t missing = {GSI_UNKNOWN, GSI_UNKNOWN};
+
+void match_view_init(match_view_t *view)
+{
+    *view = (match_view_t){.minute = -1, .last_hits = GSI_UNKNOWN,
+        .best_last_hits = GSI_UNKNOWN, .best_minute = -1, .peak_gpm = GSI_UNKNOWN};
+    for (int i = 0; i < FARM_MINUTES; ++i) {
+        view->farm[i] = missing;
+    }
+    for (int i = 0; i < GSI_OWNED_SLOTS; ++i) {
+        view->item_clock[i] = GSI_UNKNOWN;
+    }
+}
+
+static void accept_farm(match_view_t *view, const match_t *match)
+{
+    if (match->clock < 0) {
+        return;
+    }
+    int minute = match->clock / 60;
+    if (minute < view->minute) {
+        return;
+    }
+    int jump = view->minute < 0 ? FARM_MINUTES : minute - view->minute;
+    if (jump > 0) {
+        int shift = jump < FARM_MINUTES ? jump : FARM_MINUTES;
+        memmove(view->farm, view->farm + shift, (FARM_MINUTES - shift) * sizeof(*view->farm));
+        for (int i = FARM_MINUTES - shift; i < FARM_MINUTES; ++i) {
+            view->farm[i] = missing;
+        }
+        view->minute = minute;
+    }
+
+    farm_minute_t *current = &view->farm[FARM_MINUTES - 1];
+    if (match->last_hits != GSI_UNKNOWN) {
+        if (view->last_hits != GSI_UNKNOWN && jump <= 1 && match->last_hits >= view->last_hits) {
+            if (current->last_hits == GSI_UNKNOWN) {
+                current->last_hits = 0;
+            }
+            current->last_hits += match->last_hits - view->last_hits;
+        }
+        view->last_hits = match->last_hits;
+    } else if (jump > 0) {
+        view->last_hits = GSI_UNKNOWN;
+    }
+    if (match->gpm != GSI_UNKNOWN) {
+        current->gpm = match->gpm;
+    }
+    if (current->last_hits > view->best_last_hits) {
+        view->best_last_hits = current->last_hits;
+        view->best_minute = minute;
+    }
+}
+
+bool match_item_is_blink(uint32_t id)
+{
+    return id == icon_id("item_blink") || id == icon_id("item_arcane_blink") ||
+        id == icon_id("item_overwhelming_blink") || id == icon_id("item_swift_blink");
+}
+
+static void accept_ready(int64_t *started, const action_t *old, const action_t *current,
+    bool watched, int64_t now)
+{
+    if (!watched || !current->icon || old->icon != current->icon ||
+        current->can_cast != 1 || current->cooldown != 0 || current->level == 0) {
+        *started = 0;
+    } else if (old->cooldown > 0) {
+        *started = now;
+    }
+}
+
+static match_t complete_match(const match_t *sample, const match_t *previous)
+{
+    match_t result = *sample;
+    if (result.team == TEAM_UNKNOWN) {
+        result.team = previous->team;
+    }
+    if (result.winner == TEAM_UNKNOWN) {
+        result.winner = previous->winner;
+    }
+    if (result.clock == GSI_UNKNOWN) {
+        result.clock = previous->clock;
+    }
+    if (result.radiant_score == GSI_UNKNOWN) {
+        result.radiant_score = previous->radiant_score;
+    }
+    if (result.dire_score == GSI_UNKNOWN) {
+        result.dire_score = previous->dire_score;
+    }
+    if (result.team_score == GSI_UNKNOWN) {
+        result.team_score = previous->team_score;
+    }
+    if (result.kills == GSI_UNKNOWN) {
+        result.kills = previous->kills;
+    }
+    if (result.deaths == GSI_UNKNOWN) {
+        result.deaths = previous->deaths;
+    }
+    if (result.assists == GSI_UNKNOWN) {
+        result.assists = previous->assists;
+    }
+    if (result.net_worth == GSI_UNKNOWN) {
+        result.net_worth = previous->net_worth;
+    }
+    if (result.gpm == GSI_UNKNOWN) {
+        result.gpm = previous->gpm;
+    }
+    return result;
+}
+
+static bool new_match(const match_t *previous, const match_t *current)
+{
+    if (previous->match_id && current->match_id) {
+        return previous->match_id != current->match_id;
+    }
+    return current->phase == MATCH_DRAFT ||
+        (current->phase != MATCH_FINISHED &&
+         (previous->phase == MATCH_FINISHED ||
+          (previous->phase == MATCH_LIVE && current->phase == MATCH_PRE_GAME) ||
+          (previous->hero_icon && current->hero_icon && previous->hero_icon != current->hero_icon) ||
+          (current->clock != GSI_UNKNOWN && previous->clock != GSI_UNKNOWN &&
+           current->clock < previous->clock - 10)));
+}
+
+static bool track_items(match_view_t *view, const match_t *match, bool recent,
+    int prior_slots[GSI_OWNED_SLOTS])
+{
+    if (!match->inventory_mask) {
+        view->inventory_gap = true;
+        return false;
+    }
+    bool comparable = recent && !view->inventory_gap &&
+        match->inventory_mask == view->last.inventory_mask;
+    view->inventory_gap = false;
+    uint32_t used = 0;
+    for (int i = 0; i < GSI_OWNED_SLOTS; ++i) {
+        uint32_t id = match->inventory[i];
+        prior_slots[i] = -1;
+        if (id && id == view->last.inventory[i]) {
+            prior_slots[i] = i;
+            used |= UINT32_C(1) << i;
+        }
+    }
+    int next_clock[GSI_OWNED_SLOTS];
+    for (int i = 0; i < GSI_OWNED_SLOTS; ++i) {
+        uint32_t id = match->inventory[i];
+        int prior = prior_slots[i];
+        if (id && prior < 0) {
+            for (int old = 0; old < GSI_OWNED_SLOTS; ++old) {
+                if (!(used & (UINT32_C(1) << old)) && view->last.inventory[old] == id) {
+                    prior = old;
+                    used |= UINT32_C(1) << old;
+                    break;
+                }
+            }
+        }
+        prior_slots[i] = prior;
+        next_clock[i] = prior >= 0 ? view->item_clock[prior] :
+            id && comparable ? match->clock : GSI_UNKNOWN;
+    }
+    memcpy(view->item_clock, next_clock, sizeof(next_clock));
+    return comparable;
+}
+
+void match_view_accept(match_view_t *view, const match_t *match, int64_t received_at)
+{
+    if (match->phase == MATCH_IDLE || match->phase == MATCH_SPECTATOR) {
+        // Do not infer a ready transition across a lobby or spectatorship.
+        view->last_at = 0;
+        memset(view->ability_ready_at, 0, sizeof(view->ability_ready_at));
+        memset(view->item_ready_at, 0, sizeof(view->item_ready_at));
+        view->notices = (match_notices_t){0};
+        view->inventory_gap = true;
+        return;
+    }
+    if (new_match(&view->last, match)) {
+        match_view_init(view);
+    }
+    if (match->phase == MATCH_LIVE) {
+        accept_farm(view, match);
+    }
+    if ((match->phase == MATCH_LIVE || match->phase == MATCH_FINISHED) && match->gpm > view->peak_gpm) {
+        view->peak_gpm = match->gpm;
+    }
+    bool recent = view->last_at && received_at - view->last_at < CONTINUITY_US;
+    bool continuous = recent && match->phase == MATCH_LIVE && view->last.phase == MATCH_LIVE;
+    bool inventory_playing = (match->phase == MATCH_LIVE || match->phase == MATCH_PRE_GAME) &&
+        (view->last.phase == MATCH_LIVE || view->last.phase == MATCH_PRE_GAME);
+    int prior_slots[GSI_OWNED_SLOTS];
+    bool track_new = track_items(view, match, recent && inventory_playing, prior_slots);
+    match_notices_accept(&view->notices, &view->last, match, continuous,
+        track_new ? prior_slots : NULL, received_at);
+    if (continuous && view->last.alive != 0 && match->alive != 0) {
+        for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) {
+            accept_ready(&view->ability_ready_at[i], &view->last.abilities[i], &match->abilities[i],
+                match->abilities[i].ultimate, received_at);
+        }
+        for (int i = 0; i < GSI_ITEM_SLOTS; ++i) {
+            accept_ready(&view->item_ready_at[i], &view->last.items[i], &match->items[i],
+                match_item_is_blink(match->items[i].icon), received_at);
+        }
+    } else {
+        memset(view->ability_ready_at, 0, sizeof(view->ability_ready_at));
+        memset(view->item_ready_at, 0, sizeof(view->item_ready_at));
+    }
+    uint64_t prior_id = view->last.match_id;
+    if (match->phase == MATCH_FINISHED) {
+        if (!view->finished_at) {
+            view->finished_at = received_at;
+        }
+        view->last = view->last.phase != MATCH_IDLE ? complete_match(match, &view->last) : *match;
+    } else {
+        view->finished_at = 0;
+        if (match->inventory_mask) {
+            view->last = *match;
+        } else {
+            // Retain ownership through a packet that omits the entire items block.
+            uint32_t mask = view->last.inventory_mask;
+            uint32_t inventory[GSI_OWNED_SLOTS];
+            memcpy(inventory, view->last.inventory, sizeof(inventory));
+            view->last = *match;
+            view->last.inventory_mask = mask;
+            memcpy(view->last.inventory, inventory, sizeof(inventory));
+        }
+    }
+    if (!view->last.match_id) {
+        view->last.match_id = prior_id;
+    }
+    view->last_at = received_at;
+}
+
+void match_view_tick(match_view_t *view, int64_t now)
+{
+    match_notices_tick(&view->notices, now);
+}
+
+bool match_view_summary_active(const match_view_t *view, int64_t now)
+{
+    return view->finished_at != 0 && now - view->finished_at < SUMMARY_US;
+}
+
+static uint8_t glow(int64_t started_at, int64_t now, bool *animating)
+{
+    int64_t elapsed = now - started_at;
+    if (!started_at || elapsed >= PULSE_US) {
+        return 0;
+    }
+    *animating = true;
+    int64_t ramp = elapsed < INT64_C(120000) ? elapsed * 3 : PULSE_US - elapsed;
+    return (uint8_t)(ramp * ramp * 240 / (INT64_C(360000) * 360000));
+}
+
+match_signals_t match_view_signals(const match_view_t *view, int64_t now)
+{
+    match_signals_t signals = {
+        .notice = view->notices.active.notice,
+        .best_last_hits = view->best_last_hits, .best_minute = view->best_minute,
+        .peak_gpm = view->peak_gpm,
+    };
+    memcpy(signals.farm, view->farm, sizeof(signals.farm));
+    memcpy(signals.item_clock, view->item_clock, sizeof(signals.item_clock));
+    for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) {
+        signals.ability_glow[i] = glow(view->ability_ready_at[i], now, &signals.animating);
+    }
+    for (int i = 0; i < GSI_ITEM_SLOTS; ++i) {
+        signals.item_glow[i] = glow(view->item_ready_at[i], now, &signals.animating);
+    }
+    int64_t age = now - view->notices.low_hp_at;
+    if (view->notices.low_hp_at && age < 720000) {
+        signals.animating = true;
+        signals.hp_glow = (uint8_t)(age < 90000 ? 255 * age / 90000 :
+            255 * (720000 - age) / 630000);
+    }
+    return signals;
+}

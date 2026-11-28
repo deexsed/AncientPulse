@@ -81,6 +81,25 @@ static int flag(const cJSON *object, const char *key)
     return cJSON_IsBool(node) ? cJSON_IsTrue(node) : GSI_UNKNOWN;
 }
 
+static uint64_t match_id(const cJSON *map)
+{
+    const cJSON *field = cJSON_GetObjectItemCaseSensitive(map, "matchid");
+    const char *text = cJSON_GetStringValue(field);
+    if (text) {
+        uint64_t value = 0;
+        for (; *text; ++text) {
+            if (!ascii_digit(*text) || value > (UINT64_MAX - (unsigned)(*text - '0')) / 10) {
+                return 0;
+            }
+            value = value * 10 + (unsigned)(*text - '0');
+        }
+        return value;
+    }
+    double value = cJSON_GetNumberValue(field);
+    return value > 0 && value <= 9007199254740991.0 && floor(value) == value ?
+        (uint64_t)value : 0;
+}
+
 static const char *without_prefix(const char *name, const char *prefix)
 {
     size_t length = strlen(prefix);
@@ -191,6 +210,20 @@ static void read_actions(const cJSON *root, match_t *match, const char *hero_id)
             match->items[i].icon = icon_id(string(node, "name"));
         }
     }
+
+    static const char *const owned_slots[GSI_OWNED_SLOTS] = {
+        "slot0", "slot1", "slot2", "slot3", "slot4", "slot5", "slot6", "slot7", "slot8",
+        "stash0", "stash1", "stash2", "stash3", "stash4", "stash5", "neutral0", "teleport0",
+    };
+    for (unsigned i = 0; i < GSI_OWNED_SLOTS; ++i) {
+        const char *name = string(cJSON_GetObjectItemCaseSensitive(items, owned_slots[i]), "name");
+        if (*name) {
+            match->inventory_mask |= UINT32_C(1) << i;
+            if (strcmp(name, "empty") != 0 && strcmp(name, "item_empty") != 0) {
+                match->inventory[i] = icon_id(name);
+            }
+        }
+    }
 }
 
 static match_t snapshot(const cJSON *root)
@@ -207,6 +240,7 @@ static match_t snapshot(const cJSON *root)
     }
     match_t result = {
         .phase = state,
+        .match_id = match_id(map),
         .team = team(string(player, "team_name")),
         .winner = team(string(map, "win_team")),
         .paused = flag(map, "paused") == 1,

@@ -9,6 +9,7 @@ enum {
     GSI_MAX_BODY = 16 * 1024,
     GSI_ABILITY_SLOTS = 6,
     GSI_ITEM_SLOTS = 7,
+    GSI_OWNED_SLOTS = 17,
 };
 
 typedef enum {
@@ -33,6 +34,7 @@ typedef struct {
 typedef struct {
     match_phase_t phase;
     team_t team, winner;
+    uint64_t match_id;
     bool paused;
     int clock, radiant_score, dire_score, team_score;
     char hero[23];
@@ -41,6 +43,7 @@ typedef struct {
     int kills, deaths, assists, last_hits, denies, gold, net_worth, gpm, xpm;
     int buyback_cost, buyback_cooldown;
     action_t abilities[GSI_ABILITY_SLOTS], items[GSI_ITEM_SLOTS];
+    uint32_t inventory_mask, inventory[GSI_OWNED_SLOTS];
 } match_t;
 
 typedef enum { GSI_OK, GSI_BAD_JSON, GSI_FORBIDDEN } gsi_result_t;

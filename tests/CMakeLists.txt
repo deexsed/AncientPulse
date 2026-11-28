@@ -10,3 +10,8 @@ if(NOT MSVC)
     target_link_libraries(gsi_tests PRIVATE m)
 endif()
 add_test(NAME gsi_parser COMMAND gsi_tests "${CMAKE_CURRENT_SOURCE_DIR}/match.json")
+
+add_executable(match_view_tests test_match_view.c ../main/match_view.c ../main/match_notice.c)
+target_include_directories(match_view_tests PRIVATE ../main)
+target_compile_features(match_view_tests PRIVATE c_std_17)
+add_test(NAME match_view COMMAND match_view_tests)

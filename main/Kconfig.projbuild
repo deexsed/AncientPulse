@@ -43,6 +43,14 @@ menu "GSIstat Tracker"
         range 4 40
         default 20
 
+    config TRACKER_LCD_IDLE_SECONDS
+        int "Black screen after inactivity (seconds)"
+        range 15 3600
+        default 120
+        help
+            Remove static content after this long without a fresh match snapshot.
+            A new match packet restores the dashboard.
+
     config TRACKER_LCD_ROTATE_180
         bool "Rotate landscape display by 180 degrees"
         default n

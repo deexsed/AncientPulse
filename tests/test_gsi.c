@@ -34,6 +34,7 @@ int main(int argc, char **argv)
     CHECK(gsi_valid_token(TOKEN) && !gsi_valid_token("REPLACE_WITH_TOKEN"));
     CHECK(gsi_parse(json, length, TOKEN, &match) == GSI_OK);
     CHECK(match.phase == MATCH_LIVE && match.team == TEAM_RADIANT && match.clock == 1275);
+    CHECK(match.match_id == UINT64_C(8400526601));
     CHECK(match.radiant_score == 18 && match.dire_score == 14 && !match.paused);
     CHECK(strcmp(match.hero, "AXE") == 0 && match.level == 15 && match.health == 1612);
     CHECK(match.hero_icon == icon_id("npc_dota_hero_axe"));
@@ -47,6 +48,9 @@ int main(int argc, char **argv)
     CHECK(match.abilities[3].ultimate && match.abilities[4].name[0] == '\0');
     CHECK(strcmp(match.items[0].name, "BLINK") == 0 && match.items[3].charges == 2);
     CHECK(match.items[0].icon == icon_id("item_blink") && match.items[4].icon == 0);
+    CHECK((match.inventory_mask & (UINT32_C(1) << 6)) != 0 &&
+        match.inventory[6] == icon_id("item_branches"));
+    CHECK((match.inventory_mask & (UINT32_C(1) << 9)) != 0 && match.inventory[9] == 0);
     CHECK(match.items[4].name[0] == '\0' && strcmp(match.items[6].name, "MANA D") == 0);
 
     CHECK(gsi_parse(json, length, "WrongGSIstatExampleToken", &match) == GSI_FORBIDDEN);

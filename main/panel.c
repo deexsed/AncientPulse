@@ -76,9 +76,9 @@ esp_err_t panel_init(void)
 #endif
 }
 
-esp_err_t panel_write(int y, int rows, const uint16_t *pixels)
+esp_err_t panel_write(int x, int y, int width, int rows, const uint16_t *pixels)
 {
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_draw_bitmap(panel, 0, y, LCD_WIDTH, y + rows, pixels),
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_draw_bitmap(panel, x, y, x + width, y + rows, pixels),
         TAG, "write stripe");
     // The DMA engine owns the stripe until the completion interrupt.
     return xSemaphoreTake(transfer_done, pdMS_TO_TICKS(1000)) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;

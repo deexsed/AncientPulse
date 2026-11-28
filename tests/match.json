@@ -1,6 +1,7 @@
 {
   "auth": {"token": "GSIstatExampleToken"},
   "map": {
+    "matchid": "8400526601",
     "game_state": "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS",
     "clock_time": 1275,
     "radiant_score": 18,
@@ -44,6 +45,8 @@
     "slot2": {"name": "item_phase_boots", "can_cast": true, "cooldown": 0},
     "slot3": {"name": "item_smoke_of_deceit", "can_cast": true, "item_charges": 2},
     "slot4": {"name": "empty"},
+    "slot6": {"name": "item_branches"},
+    "stash0": {"name": "empty"},
     "neutral0": {"name": "item_mana_draught", "cooldown": 0, "can_cast": true}
   },
   "previously": {"player": {"gold": 1750}}
