@@ -1,6 +1,7 @@
 #include "gsi.h"
 #include "icons.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -73,6 +74,12 @@ static int number(const cJSON *object, const char *key, int minimum)
     double value = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(object, key));
     return isfinite(value) && value >= minimum && value <= 999999
         ? (int)ceil(value) : GSI_UNKNOWN;
+}
+
+static int net_worth(const cJSON *player, const char *key)
+{
+    const double value = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(player, key));
+    return value >= 0 && value <= INT_MAX && floor(value) == value ? (int)value : GSI_UNKNOWN;
 }
 
 static int flag(const cJSON *object, const char *key)
@@ -271,12 +278,16 @@ static match_t snapshot(const cJSON *root)
         .last_hits = number(player, "last_hits", 0),
         .denies = number(player, "denies", 0),
         .gold = number(player, "gold", 0),
-        .net_worth = number(player, "net_worth", 0),
+        .net_worth = net_worth(player, "net_worth"),
         .gpm = number(player, "gpm", 0),
         .xpm = number(player, "xpm", 0),
         .buyback_cost = number(hero, "buyback_cost", 1),
         .buyback_cooldown = number(hero, "buyback_cooldown", 0),
     };
+    if (result.net_worth == GSI_UNKNOWN) {
+        result.net_worth = net_worth(player, "net_worth_estimate");
+        result.net_worth_estimated = result.net_worth != GSI_UNKNOWN;
+    }
     const char *hero_id = without_prefix(string(hero, "name"), "npc_dota_hero_");
     result.hero_icon = icon_id(string(hero, "name"));
     display_name(result.hero, sizeof(result.hero), hero_id);

@@ -30,6 +30,8 @@ static const uint8_t glyphs[][7] = {
 
 const uint8_t *display_glyph(char ch)
 {
+    static const uint8_t tilde[7] = {0,0,0,9,22,0,0};
+    if (ch == '~') return tilde;
     if (ch < ' ' || ch > 'Z') {
         ch = '?';
     }

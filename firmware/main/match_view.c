@@ -245,6 +245,7 @@ static match_t complete_match(const match_t *sample, const match_t *previous)
     }
     if (result.net_worth == GSI_UNKNOWN) {
         result.net_worth = previous->net_worth;
+        result.net_worth_estimated = previous->net_worth_estimated;
     }
     if (result.gpm == GSI_UNKNOWN) {
         result.gpm = previous->gpm;

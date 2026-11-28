@@ -30,6 +30,32 @@ QByteArray post(quint16 port, const QByteArray &body)
     return response;
 }
 
+int checkNetWorthPacket()
+{
+    const auto encode = [](const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); };
+    QJsonObject incoming{{"player", QJsonObject{{"gold", 1830}, {"net_worth_estimate", 999999}}}};
+    const auto snapshot = GsiServer::snapshotForDevice(incoming);
+    auto player = snapshot.value("player").toObject();
+    if (player.contains("net_worth_estimate")) return 60;
+    player.insert("net_worth_estimate", 11640);
+    const auto enriched = GsiServer::withNetWorthEstimate(snapshot, encode(snapshot), 11640);
+    if (QJsonDocument::fromJson(enriched).object() != QJsonObject{{"player", player}}) return 61;
+    if (GsiServer::withNetWorthEstimate(snapshot, encode(snapshot), -1) != encode(snapshot)) return 62;
+
+    player.remove("net_worth_estimate");
+    player.insert("net_worth", 13000);
+    const QJsonObject exact{{"player", player}};
+    if (GsiServer::withNetWorthEstimate(exact, encode(exact), 11640) != encode(exact)) return 63;
+
+    auto large = snapshot;
+    large.insert("hero", QJsonObject{{"name", QString(16000, 'x')}});
+    const auto padding = 16 * 1024 - encode(large).size();
+    large.insert("hero", QJsonObject{{"name", QString(16000 + padding, 'x')}});
+    const auto wire = encode(large);
+    if (wire.size() != 16 * 1024 || GsiServer::withNetWorthEstimate(large, wire, 11640) != wire) return 64;
+    return 0;
+}
+
 int checkNetWorth()
 {
     MatchHistory history(":memory:");
@@ -178,6 +204,7 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
     if (argc == 3 && app.arguments().at(1) == "--economy-only") {
+        if (const int result = checkNetWorthPacket()) return result;
         const int result = checkNetWorth();
         return result != 0 ? result : checkNetWorthObservations(app.arguments().at(2));
     }

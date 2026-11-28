@@ -41,6 +41,7 @@ int main(int argc, char **argv)
     CHECK(match.max_health == 2180 && match.mana == 486 && match.max_mana == 740);
     CHECK(match.kills == 7 && match.deaths == 2 && match.assists == 5 && match.last_hits == 148);
     CHECK(match.denies == 13 && match.gold == 1830 && match.net_worth == 11640 && match.gpm == 565);
+    CHECK(!match.net_worth_estimated);
     CHECK(match.xpm == 649 && match.buyback_cost == 1000 && match.buyback_cooldown == 0);
     CHECK(strcmp(match.abilities[0].name, "BERSERKE") == 0 && match.abilities[0].cooldown == 6);
     CHECK(match.abilities[0].icon == icon_id("axe_berserkers_call"));
@@ -65,7 +66,18 @@ int main(int argc, char **argv)
     CHECK(parse("{" AUTH "," LIVE ",\"hero\":{\"alive\":false,\"respawn_seconds\":18}}",
         &match) == GSI_OK);
     CHECK(match.alive == 0 && match.respawn == 18 && match.gold == GSI_UNKNOWN);
+    CHECK(match.net_worth == GSI_UNKNOWN && !match.net_worth_estimated);
     CHECK(match.health == GSI_UNKNOWN && match.items[0].name[0] == '\0');
+    CHECK(parse("{" AUTH "," LIVE ",\"player\":{\"net_worth_estimate\":11640}}", &match) == GSI_OK);
+    CHECK(match.net_worth == 11640 && match.net_worth_estimated);
+    CHECK(parse("{" AUTH "," LIVE ",\"player\":{\"net_worth\":0,\"net_worth_estimate\":11640}}", &match) == GSI_OK);
+    CHECK(match.net_worth == 0 && !match.net_worth_estimated);
+    CHECK(parse("{" AUTH "," LIVE ",\"player\":{\"net_worth\":null,\"net_worth_estimate\":1234567}}", &match) == GSI_OK);
+    CHECK(match.net_worth == 1234567 && match.net_worth_estimated);
+    CHECK(parse("{" AUTH "," LIVE ",\"player\":{\"net_worth_estimate\":1.5}}", &match) == GSI_OK);
+    CHECK(match.net_worth == GSI_UNKNOWN && !match.net_worth_estimated);
+    CHECK(parse("{" AUTH "," LIVE ",\"player\":{\"net_worth_estimate\":2147483648}}", &match) == GSI_OK);
+    CHECK(match.net_worth == GSI_UNKNOWN && !match.net_worth_estimated);
     CHECK(parse("{" AUTH "," LIVE ",\"abilities\":{"
         "\"ability0\":{\"name\":\"plus_high_five\",\"level\":1,\"cooldown\":23},"
         "\"ability1\":{\"name\":\"axe_berserkers_call\",\"level\":4}},"

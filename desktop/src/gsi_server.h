@@ -13,6 +13,7 @@ public:
     quint16 serverPort() const;
     void setToken(QByteArray token);
     static QJsonObject snapshotForDevice(const QJsonObject &full);
+    static QByteArray withNetWorthEstimate(const QJsonObject &snapshot, const QByteArray &packet, int gold);
 
 signals:
     void snapshotReceived(const QJsonObject &snapshot, const QByteArray &packet);

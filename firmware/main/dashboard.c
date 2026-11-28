@@ -77,6 +77,18 @@ static void compact(char out[8], int value)
     }
 }
 
+static void compact_net(char out[10], const match_t *match)
+{
+    char value[8];
+    const int gold = match->net_worth;
+    if (gold >= 1000000) {
+        snprintf(value, sizeof(value), "%u.%uM", (unsigned)gold / 1000000, (unsigned)gold / 100000 % 10);
+    } else {
+        compact(value, gold);
+    }
+    snprintf(out, 10, "%s%s", match->net_worth_estimated && gold >= 0 ? "~" : "", value);
+}
+
 static void time_label(char out[16], int seconds)
 {
     if (seconds == GSI_UNKNOWN) {
@@ -451,10 +463,14 @@ static void buyback(canvas_t c, const match_t *match)
 static void match_economy(canvas_t c, const match_t *match)
 {
     if (c.bottom <= 168 || c.top >= 192) return;
-    const int values[] = {match->net_worth, match->gpm, match->xpm};
-    const int centers[] = {188, 239, 289};
-    const char *const names[] = {"NET", "GPM", "XPM"};
-    for (int i = 0; i < 3; ++i) {
+    char net[10];
+    compact_net(net, match);
+    centered(c, 188, 168, 1, MUTED, "NET");
+    centered(c, 188, 178, fitted_scale(net, 46, 2), WHITE, net);
+    const int values[] = {match->gpm, match->xpm};
+    const int centers[] = {239, 289};
+    const char *const names[] = {"GPM", "XPM"};
+    for (int i = 0; i < 2; ++i) {
         char value[8];
         compact(value, values[i]);
         centered(c, centers[i], 168, 1, MUTED, names[i]);
@@ -580,10 +596,10 @@ static void summary(canvas_t c, const match_t *match, const match_signals_t *sig
         }
     }
     if (c.bottom > 86 && c.top < 120) {
-        char kda[27], gpm[8], net[8];
+        char kda[27], gpm[8], net[10];
         match_kda(kda, match);
         compact(gpm, match->gpm);
-        compact(net, match->net_worth);
+        compact_net(net, match);
         rounded(c, 8, 86, 304, 34, SURFACE);
         rect(c, 110, 93, 1, 20, BORDER);
         rect(c, 209, 93, 1, 20, BORDER);

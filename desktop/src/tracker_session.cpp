@@ -231,8 +231,9 @@ void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArra
 {
     lastPacket_ = clock_.elapsed();
     ++receivedCount_;
-    device_.submit(packet);
     history_.accept(snapshot, lastPacket_ + 1);
+    const auto net = history_.netWorth();
+    device_.submit(GsiServer::withNetWorthEstimate(snapshot, packet, net.estimated ? net.gold : -1));
     configStatus_ = tr("GSI config active");
     const auto map = snapshot.value("map").toObject();
     const auto player = snapshot.value("player").toObject();
@@ -257,7 +258,6 @@ void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArra
         }
         const auto phaseText = phase.endsWith("POST_GAME") ? tr("Match ended") : map.value("paused").toBool() ? tr("Paused") :
             phase.endsWith("PRE_GAME") ? tr("Preparing") : tr("In progress");
-        const auto net = history_.netWorth();
         next = {{"hero", words(hero.value("name").toString())}, {"heroKey", hero.value("name").toString()},
             {"level", number(hero, "level")}, {"phase", phaseText},
             {"time", timeText(map.value("clock_time").toInt(-86401))}, {"paused", map.value("paused").toBool()},

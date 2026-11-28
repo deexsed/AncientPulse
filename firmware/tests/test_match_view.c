@@ -430,6 +430,7 @@ int main(void)
     CHECK(view.best_last_hits == 2 && view.peak_gpm == 275);
 
     match.abilities[0].can_cast = 0;
+    match.net_worth_estimated = true;
     match_view_accept(&view, &match, 4100000);
     match.abilities[0].can_cast = 1;
     match_view_accept(&view, &match, 4200000);
@@ -446,8 +447,11 @@ int main(void)
     match_view_accept(&view, &finished, 5000000);
     CHECK(view.last.team == TEAM_RADIANT && view.last.winner == TEAM_RADIANT);
     CHECK(view.last.clock == 190 && view.last.kills == 5 && view.last.net_worth == 10900);
+    CHECK(view.last.net_worth_estimated);
     finished.clock = 249;
+    finished.net_worth = 11000;
     match_view_accept(&view, &finished, 6000000);
+    CHECK(view.last.net_worth == 11000 && !view.last.net_worth_estimated);
     match_view_accept(&view, &(match_t){.phase = MATCH_IDLE}, 0);
     CHECK(match_view_summary_active(&view, 16999999));
     CHECK(!match_view_summary_active(&view, 17000000));

@@ -39,7 +39,7 @@ typedef struct {
     match_phase_t phase;
     team_t team, winner;
     uint64_t match_id;
-    bool paused;
+    bool paused, net_worth_estimated;
     int clock, radiant_score, dire_score, team_score;
     char hero[23];
     uint32_t hero_icon;

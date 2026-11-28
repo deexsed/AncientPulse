@@ -40,13 +40,31 @@ QJsonObject GsiServer::snapshotForDevice(const QJsonObject &full)
             snapshot.insert(key, full.value(key));
         }
     }
-    const auto player = snapshot.value("player").toObject();
+    auto player = snapshot.value("player").toObject();
     if (player.value("activity").toString() == "spectating" || player.value("team2").isObject() ||
         player.value("team3").isObject()) {
         return {{"auth", snapshot.value("auth")}, {"map", snapshot.value("map")},
                 {"player", QJsonObject{{"activity", "spectating"}}}};
     }
+    if (player.contains("net_worth_estimate")) {
+        player.remove("net_worth_estimate");
+        snapshot.insert("player", player);
+    }
     return snapshot;
+}
+
+QByteArray GsiServer::withNetWorthEstimate(const QJsonObject &snapshot, const QByteArray &packet, int gold)
+{
+    if (gold < 0) return packet;
+    auto player = snapshot.value("player").toObject();
+    if (player.isEmpty() || player.value("activity").toString() == "spectating" ||
+        player.value("net_worth").toInt(-1) >= 0) return packet;
+
+    auto enriched = snapshot;
+    player.insert("net_worth_estimate", gold);
+    enriched.insert("player", player);
+    const auto wire = QJsonDocument(enriched).toJson(QJsonDocument::Compact);
+    return wire.size() <= MaxDevice ? wire : packet;
 }
 
 void GsiServer::acceptConnections()
