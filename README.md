@@ -27,13 +27,13 @@ SCL и SDA на этом модуле обозначают линии SPI. Ко�
 Откройте терминал ESP-IDF 6.1 в каталоге проекта. Целевая плата ESP32-C3 задана через `sdkconfig.defaults`. По умолчанию прошивка собрана для 4 МБ Flash.
 
 ```powershell
-idf.py -B build menuconfig
+idf.py -C firmware -B build/firmware menuconfig
 ```
 
 В меню **GSIstat Tracker** выберите **USB and Wi-Fi (change destination without reflashing)**, задайте сеть 2,4 ГГц с WPA2/WPA3 и отдельный случайный GSI-токен из 16–64 латинских букв и цифр. Этот режим включён по умолчанию для чистой конфигурации. Если пункта USB нет, выключите вывод основного и вторичного системного лога на USB Serial/JTAG в **Component config → ESP System Settings**. Настройки сохраняются в локальном `sdkconfig` и входят в прошивку. Личную копию настроек сети можно хранить в игнорируемом `config/wifi.local.json`.
 
 ```powershell
-idf.py -B build -p COM4 flash
+idf.py -C firmware -B build/firmware -p COM4 flash
 python tools/gsi_usb_bridge.py COM4
 ```
 
@@ -80,7 +80,7 @@ python tools/gsi_usb_bridge.py COM4
 
 ```powershell
 $trackerIp = '127.0.0.1'
-$sample = Get-Content tests/match.json -Raw | ConvertFrom-Json
+$sample = Get-Content protocol/fixtures/match.json -Raw | ConvertFrom-Json
 $sample.auth.token = Read-Host 'GSI-токен'
 Invoke-WebRequest -Uri "http://${trackerIp}:8080/gsi" -Method Post `
   -ContentType 'application/json' -Body (ConvertTo-Json $sample -Depth 10 -Compress)
@@ -93,7 +93,7 @@ Invoke-WebRequest -Uri "http://${trackerIp}:8080/gsi" -Method Post `
 Парсер также тестируется на ПК. Сначала соберите прошивку, чтобы ESP-IDF скачал cJSON, затем из терминала с установленным компилятором C выполните:
 
 ```shell
-cmake -S tests -B build/host
+cmake -S firmware/tests -B build/host
 cmake --build build/host --config Debug
 ctest --test-dir build/host -C Debug --output-on-failure
 ```
@@ -102,15 +102,14 @@ ctest --test-dir build/host -C Debug --output-on-failure
 
 Из FlinT-OS взят принцип вывода RGB565 полосами через SPI DMA и включения панели после первого кадра. Команды ST7789 отправляет `esp_lcd`. Рендерер рисует в DMA-буфер размером 5 КиБ и ограничивает область передачи в каждой полосе по изменившимся блокам. [Документация ESP-IDF по SPI LCD](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-reference/peripherals/lcd/spi_lcd.html)
 
-Портреты и иконки из Valve CDN упакованы в `main/dota_icons.bin` и читаются из Flash при отрисовке. В атласе 127 портретов, 562 позиции предметов и 899 иконок способностей. Для записей без изображения в открытом CDN используется текст слота. Обновить атлас можно командой `python tools/build_icons.py` с установленным Pillow. Оригиналы и отчёт о недоступных иконках сохраняются в `temp/dota-icons/`. [Valve Dota 2](https://www.dota2.com/heroes)
+Портреты и иконки из Valve CDN упакованы в `firmware/main/dota_icons.bin` и читаются из Flash при отрисовке. В атласе 127 портретов, 562 позиции предметов и 899 иконок способностей. Для записей без изображения в открытом CDN используется текст слота. Обновить атлас можно командой `python tools/build_icons.py` с установленным Pillow. Оригиналы и отчёт о недоступных иконках сохраняются в `temp/dota-icons/`. [Valve Dota 2](https://www.dota2.com/heroes)
 
 ## Структура проекта
 
 | Каталог или файл | Содержимое |
 |---|---|
-| `main/` | Прошивка ESP-IDF, приём GSI, рендерер и атлас. |
+| `firmware/` | Прошивка ESP-IDF, разметка Flash, рендерер и тесты. |
+| `protocol/` | Описание обмена и общие примеры пакетов GSI. |
 | `config/` | Шаблон GSI для Dota 2. Личные настройки хранятся в локальных JSON. |
 | `tools/` | USB-мост, переключатель транспорта и сборщик атласа. |
-| `tests/` | Тест парсера и пример пакета матча. |
-| `partitions.csv` | Разметка Flash 4 МБ. |
 | `build/`, `temp/` | Результаты сборки и временные файлы. |

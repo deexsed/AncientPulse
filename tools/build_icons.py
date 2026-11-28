@@ -143,7 +143,7 @@ def main():
     atlas = b"GSIA" + struct.pack("<I", len(index))
     atlas += b"".join(struct.pack("<II", *entry) for entry in sorted(index))
     atlas += payload
-    output = ROOT / "main" / "dota_icons.bin"
+    output = ROOT / "firmware" / "main" / "dota_icons.bin"
     output.write_bytes(atlas)
     (cache / "missing.json").write_text(json.dumps(missing, indent=2), encoding="utf-8")
     print(f"{counts}; {len(missing)} without CDN artwork; {len(atlas):,} bytes")

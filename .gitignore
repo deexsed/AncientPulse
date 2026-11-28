@@ -4,6 +4,11 @@
 /temp/
 /sdkconfig
 /sdkconfig.old
+/firmware/managed_components/
+/firmware/sdkconfig
+/firmware/sdkconfig.old
+/firmware/build/
+/desktop/build/
 
 # Device credentials and machine-specific configuration
 /config/*.local.json
