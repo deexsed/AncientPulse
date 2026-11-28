@@ -123,19 +123,6 @@ static void sprite(canvas_t c, int x, int y, const icon_t *icon, bool dim, bool 
     }
 }
 
-static void score(canvas_t c, int x, const char *name, int value, uint16_t accent, bool ours)
-{
-    rounded(c, x, 6, 88, 34, SURFACE);
-    rect(c, x + 1, 11, 2, 24, accent);
-    centered(c, x + 44, 10, 1, accent, name);
-    char number[8];
-    compact(number, value);
-    centered(c, x + 44, 21, 2, WHITE, number);
-    if (ours) {
-        rect(c, x + 39, 37, 10, 1, accent);
-    }
-}
-
 static uint16_t notice_text(const match_notice_t *notice, char text[24])
 {
     switch (notice->kind) {
@@ -169,23 +156,6 @@ static int fitted_scale(const char *value, int width, int maximum)
     return scale < 1 ? 1 : scale > maximum ? maximum : scale;
 }
 
-static void summary_header(canvas_t c, const match_t *match)
-{
-    if (c.top >= 41) return;
-    int radiant = match->team == TEAM_RADIANT && match->radiant_score == GSI_UNKNOWN ?
-        match->team_score : match->radiant_score;
-    int dire = match->team == TEAM_DIRE && match->dire_score == GSI_UNKNOWN ?
-        match->team_score : match->dire_score;
-    score(c, 8, "RADIANT", radiant, GREEN, match->team == TEAM_RADIANT);
-    score(c, 224, "DIRE", dire, RED, match->team == TEAM_DIRE);
-    char clock[16];
-    time_label(clock, match->clock);
-    centered(c, 160, 6, fitted_scale(clock, 128, 3), WHITE, clock);
-    const char *result = match->winner == TEAM_RADIANT ? "RADIANT WINS" :
-        match->winner == TEAM_DIRE ? "DIRE WINS" : "MATCH COMPLETE";
-    centered(c, 160, 32, 1, GOLD, result);
-}
-
 static void header_value(canvas_t c, int center, int width, const char *title,
     const char *value, uint16_t color)
 {
@@ -201,38 +171,58 @@ static void count_label(char out[8], int value)
     else snprintf(out, 8, "%u", (unsigned)value);
 }
 
-static void match_header(canvas_t c, const match_t *match)
+static void match_clock(char out[16], int seconds)
 {
-    if (c.top >= 30) return;
-    int radiant = match->team == TEAM_RADIANT && match->radiant_score == GSI_UNKNOWN ?
-        match->team_score : match->radiant_score;
-    int dire = match->team == TEAM_DIRE && match->dire_score == GSI_UNKNOWN ?
-        match->team_score : match->dire_score;
-    char number[12];
-    count_label(number, radiant);
-    header_value(c, 25, 34, "RAD", number, GREEN);
-    count_label(number, dire);
-    header_value(c, 295, 34, "DIRE", number, RED);
-    char k[8], d[8], a[8], kda[27];
+    if (seconds >= 3600) {
+        unsigned value = (unsigned)seconds;
+        snprintf(out, 16, "%u:%02u:%02u", value / 3600, value / 60 % 60, value % 60);
+    } else {
+        time_label(out, seconds);
+    }
+}
+
+static int team_score(const match_t *match, team_t team)
+{
+    int score = team == TEAM_RADIANT ? match->radiant_score : match->dire_score;
+    return match->team == team && score == GSI_UNKNOWN ? match->team_score : score;
+}
+
+static void match_kda(char out[27], const match_t *match)
+{
+    char k[8], d[8], a[8];
     count_label(k, match->kills);
     count_label(d, match->deaths);
     count_label(a, match->assists);
-    snprintf(kda, sizeof(kda), "%s/%s/%s", k, d, a);
-    if (strlen(kda) > 11) snprintf(kda, sizeof(kda), "%s/%s/%s",
+    snprintf(out, 27, "%s/%s/%s", k, d, a);
+    if (strlen(out) > 11) snprintf(out, 27, "%s/%s/%s",
         match->kills > 99 ? "99+" : k, match->deaths > 99 ? "99+" : d,
         match->assists > 99 ? "99+" : a);
+}
+
+static void match_header(canvas_t c, const match_t *match, team_t lead_flash)
+{
+    if (c.top >= 30) return;
+    char number[12];
+    if (lead_flash == TEAM_RADIANT) {
+        rounded(c, 7, 2, 36, 26, TILE);
+        rect(c, 8, 6, 1, 18, GREEN);
+    } else if (lead_flash == TEAM_DIRE) {
+        rounded(c, 277, 2, 36, 26, TILE);
+        rect(c, 311, 6, 1, 18, RED);
+    }
+    count_label(number, team_score(match, TEAM_RADIANT));
+    header_value(c, 25, 34, "RAD", number, GREEN);
+    count_label(number, team_score(match, TEAM_DIRE));
+    header_value(c, 295, 34, "DIRE", number, RED);
+    char kda[27];
+    match_kda(kda, match);
     header_value(c, 76, 65, "K/D/A", kda, WHITE);
     if (match->gold >= 0) snprintf(number, sizeof(number), "%u", (unsigned)match->gold);
     else strcpy(number, "-");
     header_value(c, 246, 62, "GOLD", number, GOLD);
 
     char clock[16];
-    if (match->clock >= 3600) {
-        unsigned seconds = (unsigned)match->clock;
-        snprintf(clock, sizeof(clock), "%u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
-    } else {
-        time_label(clock, match->clock);
-    }
+    match_clock(clock, match->clock);
     int scale = fitted_scale(clock, 96, 3);
     centered(c, 160, 4 + (21 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, WHITE, clock);
     rect(c, 110, 5, 1, 21, BORDER);
@@ -248,12 +238,18 @@ static uint16_t mix_color(uint16_t from, uint16_t to, unsigned amount)
     return (uint16_t)(red << 11 | green << 5 | blue);
 }
 
-static void small_sprite(canvas_t c, int x, int y, int width, int height, const icon_t *icon)
+static void small_sprite(canvas_t c, int x, int y, int width, int height, const icon_t *icon,
+    bool clip_corners)
 {
     int first = c.top > y ? c.top - y : 0;
     int last = c.bottom < y + height ? c.bottom - y : height;
     for (int row = first; row < last; ++row) {
-        for (int col = 0; col < width; ++col) {
+        int inset = 0;
+        if (clip_corners) {
+            int distance = row < height - 1 - row ? row : height - 1 - row;
+            if (distance < 3) inset = 3 - distance;
+        }
+        for (int col = inset; col < width - inset; ++col) {
             int at = (row * icon->height / height) * icon->width + col * icon->width / width;
             uint8_t packed = icon->pixels[at / 2];
             int color = (at & 1 ? packed & 15 : packed >> 4) * 2;
@@ -305,7 +301,7 @@ static void hero_panel(canvas_t c, const match_t *match, const match_signals_t *
     if (c.bottom <= 34 || c.top >= 70) return;
     icon_t hero;
     const bool portrait = icon_find(match->hero_icon, &hero);
-    if (portrait) small_sprite(c, 8, 37, 36, 27, &hero);
+    if (portrait) small_sprite(c, 8, 37, 36, 27, &hero, false);
     else centered(c, 26, 44, 2, MUTED, "?");
     char name[8], level[8], level_label[12];
     const char *title = portrait && hero.title_length ? hero.title :
@@ -321,15 +317,6 @@ static void hero_panel(canvas_t c, const match_t *match, const match_signals_t *
     static const uint16_t mp[] = {RGB(56, 93, 159), RGB(83, 126, 202), RGB(52, 79, 136)};
     gauge(c, 36, "HP", match->health, match->max_health, hp, signals);
     gauge(c, 54, "MP", match->mana, match->max_mana, mp, NULL);
-}
-
-static void stat(canvas_t c, int x, int y, int width, const char *title, const char *value,
-    uint16_t color)
-{
-    rounded(c, x, y, width, 30, SURFACE);
-    int center = x + width / 2;
-    centered(c, center, y + 4, 1, MUTED, title);
-    centered(c, center, y + 14, (int)strlen(value) * 12 <= width - 4 ? 2 : 1, color, value);
 }
 
 static void line(canvas_t c, int x, int y, int end_x, int end_y, uint16_t color)
@@ -475,62 +462,149 @@ static void match_economy(canvas_t c, const match_t *match)
     }
 }
 
-static void summary(canvas_t c, const match_t *match, const match_signals_t *signals)
+static const char *match_result(const match_t *match, uint16_t *color)
 {
-    summary_header(c, match);
-    rounded(c, 8, 46, 304, 64, SURFACE);
-    bool known = match->team != TEAM_UNKNOWN && match->winner != TEAM_UNKNOWN;
-    bool win = known && match->team == match->winner;
-    centered(c, 160, 59, known ? 4 : 3, !known ? WHITE : win ? GREEN : RED,
-        !known ? "MATCH COMPLETE" : win ? "VICTORY" : "DEFEAT");
-    centered(c, 160, 96, 1, MUTED, "FINAL STATS");
-    if (c.bottom > 119 && c.top < 149) {
-        char kills[8], deaths[8], assists[8], kda[24], gpm[8], net[8];
-        compact(kills, match->kills);
-        compact(deaths, match->deaths);
-        compact(assists, match->assists);
-        snprintf(kda, sizeof(kda), "%.4s/%.4s/%.4s", kills, deaths, assists);
-        compact(gpm, match->gpm);
-        compact(net, match->net_worth);
-        stat(c, 8, 119, 101, "K / D / A", kda, WHITE);
-        stat(c, 113, 119, 95, "GPM", gpm, GOLD);
-        stat(c, 212, 119, 100, "NET WORTH", net, GOLD);
+    if (match->team == TEAM_UNKNOWN || match->winner == TEAM_UNKNOWN) {
+        *color = WHITE;
+        return "MATCH COMPLETE";
     }
-    rounded(c, 8, 155, 304, 81, SURFACE);
-    label(c, 15, 166, 1, WHITE, "LAST 5 MIN");
-    if (signals && signals->best_last_hits >= 0) {
-        char record[20];
-        snprintf(record, sizeof(record), "BEST LH %d", signals->best_last_hits);
-        label(c, 15, 183, 1, BLUE, record);
-        snprintf(record, sizeof(record), "AT %d MIN", signals->best_minute);
-        label(c, 15, 196, 1, MUTED, record);
+    bool won = match->team == match->winner;
+    *color = won ? GREEN : RED;
+    return won ? "VICTORY" : "DEFEAT";
+}
+
+static void result_hero(canvas_t c, int y, int width, int height, int name_x,
+    int name_y, int name_width, const match_t *match)
+{
+    if (c.bottom <= y || c.top >= y + height) return;
+    icon_t portrait;
+    char name[25];
+    if (icon_find(match->hero_icon, &portrait)) {
+        small_sprite(c, 8, y, width, height, &portrait, true);
+        snprintf(name, sizeof(name), "%.*s", (int)portrait.title_length, portrait.title);
     } else {
-        label(c, 15, 183, 1, BLUE, "BEST LH -");
+        rounded(c, 8, y, width, height, SURFACE);
+        centered(c, 8 + width / 2, y + (height - 14) / 2, 2, MUTED, "?");
+        name[0] = '\0';
     }
-    char peak_value[8], peak[18];
-    compact(peak_value, signals ? signals->peak_gpm : GSI_UNKNOWN);
-    snprintf(peak, sizeof(peak), "PEAK %s GPM", peak_value);
-    label(c, 15, 213, 1, GOLD, peak);
-    const bool comparison = signals &&
-        (signals->comparison.gpm != GSI_UNKNOWN || signals->comparison.lh_at_10 != GSI_UNKNOWN);
-    farm_chart(c, 109, 169, 193, comparison ? 48 : 55, signals ? signals->farm : NULL);
-    if (comparison) {
-        rect(c, 14, 220, 292, 1, BORDER);
-        label(c, 15, 225, 1, MUTED, "VS LAST");
-        if (signals->comparison.gpm != GSI_UNKNOWN) {
-            char delta[20];
-            snprintf(delta, sizeof(delta), "GPM %+d", signals->comparison.gpm);
-            centered(c, 127, 225, 1, signals->comparison.gpm < 0 ? RED : GREEN, delta);
-        }
-        if (signals->comparison.lh_at_10 != GSI_UNKNOWN) {
-            char delta[24];
-            snprintf(delta, sizeof(delta), "LH AT 10 %+d", signals->comparison.lh_at_10);
-            centered(c, 241, 225, 1, signals->comparison.lh_at_10 < 0 ? RED : GREEN, delta);
-        }
+    if (!name[0]) snprintf(name, sizeof(name), "%s", match->hero[0] ? match->hero : "HERO UNKNOWN");
+    int limit = (name_width + 1) / DISPLAY_GLYPH_ADVANCE;
+    if ((int)strlen(name) > limit) {
+        name[limit - 1] = '.';
+        name[limit] = '\0';
+    }
+    label(c, name_x, name_y, fitted_scale(name, name_width, 2), WHITE, name);
+    label(c, name_x, name_y + 21, 1, MUTED,
+        match->team == TEAM_RADIANT ? "RADIANT" : match->team == TEAM_DIRE ? "DIRE" : "TEAM UNKNOWN");
+}
+
+static void result_header(canvas_t c, const match_t *match)
+{
+    if (c.top >= 32) return;
+    char left[8], right[8], clock[16];
+    count_label(left, team_score(match, TEAM_RADIANT));
+    count_label(right, team_score(match, TEAM_DIRE));
+    match_clock(clock, match->clock);
+    label(c, 8, 4, 1, MUTED, "RAD");
+    label(c, 289, 4, 1, MUTED, "DIRE");
+    label(c, 8, 14, fitted_scale(left, 38, 2), GREEN, left);
+    int scale = fitted_scale(right, 38, 2);
+    label(c, 313 - (int)strlen(right) * DISPLAY_GLYPH_ADVANCE * scale, 14, scale, RED, right);
+    scale = fitted_scale(clock, 180, 3);
+    centered(c, 160, 4 + (21 - scale * DISPLAY_GLYPH_HEIGHT) / 2, scale, WHITE, clock);
+    rect(c, 8, 31, 304, 1, BORDER);
+}
+
+static void result_stat(canvas_t c, int center, const char *title, const char *value, uint16_t color)
+{
+    centered(c, center, 91, 1, MUTED, title);
+    centered(c, center, 102, fitted_scale(value, 91, 2), color, value);
+}
+
+static void result_delta(canvas_t c, int center, const char *title, int delta)
+{
+    centered(c, center, 209, 1, MUTED, title);
+    char value[16] = "--";
+    if (delta != GSI_UNKNOWN) snprintf(value, sizeof(value), "%+d", delta);
+    centered(c, center, 219, fitted_scale(value, 84, 2),
+        delta == GSI_UNKNOWN || delta == 0 ? MUTED : delta < 0 ? RED : GREEN, value);
+}
+
+static void result_farm(canvas_t c, const match_signals_t *signals)
+{
+    if (c.bottom <= 129 || c.top >= 199) return;
+    label(c, 8, 129, 1, WHITE, "LAST 5M");
+    rect(c, 249, 130, 3, 5, BLUE);
+    label(c, 256, 129, 1, MUTED, "LH");
+    rect(c, 287, 130, 3, 5, GOLD);
+    label(c, 294, 129, 1, MUTED, "GPM");
+    label(c, 8, 148, 1, MUTED, "PEAK GPM");
+    char value[8];
+    compact(value, signals ? signals->peak_gpm : GSI_UNKNOWN);
+    label(c, 8, 158, fitted_scale(value, 80, 2), GOLD, value);
+    label(c, 8, 175, 1, MUTED, "BEST LH/MIN");
+    if (!signals || signals->best_last_hits < 0 || signals->best_minute < 0) {
+        label(c, 8, 185, 1, MUTED, "--");
+    } else {
+        char best[20];
+        compact(value, signals->best_last_hits);
+        snprintf(best, sizeof(best), "%.5s AT MIN %d", value, signals->best_minute);
+        if (strlen(best) > 13) snprintf(best, sizeof(best), "%.5s AT %d", value, signals->best_minute);
+        label(c, 8, 185, 1, BLUE, best);
+    }
+    if (!signals) return;
+    enum { CHART_X = 92, CHART_WIDTH = 220, STEP = CHART_WIDTH / FARM_MINUTES };
+    farm_chart(c, CHART_X, 144, CHART_WIDTH, 44, signals->farm);
+    for (int i = 0; i < FARM_MINUTES; ++i) {
+        int minute = signals->farm_last_minute - (FARM_MINUTES - 1 - i);
+        if (minute < 0) continue;
+        count_label(value, minute);
+        centered(c, CHART_X + STEP * i + STEP / 2, 190, 1, MUTED, value);
     }
 }
 
-static void skill_levels(canvas_t c, int center, int y, const action_t *action)
+static void summary(canvas_t c, const match_t *match, const match_signals_t *signals)
+{
+    result_header(c, match);
+    if (c.bottom > 41 && c.top < 83) {
+        result_hero(c, 42, 48, 36, 65, 44, 117, match);
+        uint16_t color;
+        const char *result = match_result(match, &color);
+        int scale = fitted_scale(result, 125, 3);
+        label(c, 313 - (int)strlen(result) * DISPLAY_GLYPH_ADVANCE * scale, 49, scale, color, result);
+        uint8_t records = signals ? signals->records : 0;
+        if (records) {
+            const char *badge = records == (RECORD_GPM | RECORD_LH_AT_10) ? "BEST GPM / LH AT 10" :
+                records & RECORD_GPM ? "BEST GPM" : "BEST LH AT 10";
+            label(c, 313 - (int)strlen(badge) * DISPLAY_GLYPH_ADVANCE, 74, 1, GOLD, badge);
+        }
+    }
+    if (c.bottom > 86 && c.top < 120) {
+        char kda[27], gpm[8], net[8];
+        match_kda(kda, match);
+        compact(gpm, match->gpm);
+        compact(net, match->net_worth);
+        rounded(c, 8, 86, 304, 34, SURFACE);
+        rect(c, 110, 93, 1, 20, BORDER);
+        rect(c, 209, 93, 1, 20, BORDER);
+        result_stat(c, 61, "K/D/A", kda, WHITE);
+        result_stat(c, 160, "GPM", gpm, GOLD);
+        result_stat(c, 259, "NET", net, WHITE);
+    }
+    result_farm(c, signals);
+    if (c.bottom > 204 && c.top < 234 && signals &&
+        (signals->comparison.gpm != GSI_UNKNOWN || signals->comparison.lh_at_10 != GSI_UNKNOWN)) {
+        rounded(c, 8, 204, 304, 30, SURFACE);
+        label(c, 15, 210, 1, MUTED, "VS PREV MATCH");
+        label(c, 15, 221, 1, WHITE, "SAME HERO");
+        rect(c, 113, 210, 1, 18, BORDER);
+        rect(c, 207, 210, 1, 18, BORDER);
+        result_delta(c, 160, "GPM", signals->comparison.gpm);
+        result_delta(c, 259, "LH AT 10", signals->comparison.lh_at_10);
+    }
+}
+
+static void skill_levels(canvas_t c, int center, int y, const action_t *action, uint8_t new_level)
 {
     int level = action->level;
     if (level <= 0) {
@@ -547,7 +621,12 @@ static void skill_levels(canvas_t c, int center, int y, const action_t *action)
     const int gap = level <= 6 ? 2 : 1;
     int x = center - (level * (side + gap) - gap) / 2;
     for (int i = 0; i < level; ++i, x += side + gap) {
-        rect(c, x, y, side, side, color);
+        if (new_level == i + 1) {
+            rect(c, x - 1, y - 1, side + 2, side + 2, GOLD);
+            rect(c, x, y, side, side, WHITE);
+        } else {
+            rect(c, x, y, side, side, color);
+        }
     }
 }
 
@@ -608,9 +687,20 @@ static void action_charges(canvas_t c, int x, int y, int height, int count)
     centered(c, badge_x + width / 2, badge_y + 2, 1, WHITE, charges);
 }
 
-static void action_slots(canvas_t c, const action_t *actions, int count, bool items,
-    const uint8_t *glow, uint8_t locks)
+static void action_progress(canvas_t c, int x, int y, int height, uint8_t progress)
 {
+    if (!progress) return;
+    const int width = FRAME_SIZE - 4;
+    rect(c, x + 2, y + height - 1, width, 1, BORDER);
+    rect(c, x + 2, y + height - 1, (width * progress + 99) / 100, 1, GOLD);
+}
+
+static void action_slots(canvas_t c, const action_t *actions, int count, bool items,
+    const match_signals_t *signals)
+{
+    const uint8_t *glow = signals ? (items ? signals->item_glow : signals->ability_glow) : NULL;
+    const uint8_t *progress = signals ? (items ? signals->item_progress : signals->skill_progress) : NULL;
+    const uint8_t locks = signals ? (items ? signals->item_locks : signals->skill_locks) : 0;
     const int height = items ? ITEM_FRAME_HEIGHT : SKILL_FRAME_HEIGHT;
     if (items ? (c.bottom <= ITEM_Y || c.top >= TP_Y + height) :
         (c.bottom <= SKILL_Y || c.top >= 122)) return;
@@ -649,15 +739,17 @@ static void action_slots(canvas_t c, const action_t *actions, int count, bool it
             action_charges(c, x, y, height, action->charges);
         }
         if (!items) {
-            skill_levels(c, center, y + 34, action);
+            skill_levels(c, center, y + 34, action, signals ? signals->skill_levels[i] : 0);
         }
         if (ready) {
             rect(c, center - 9, y + height - 1, 18, 1, GREEN);
+        } else if (cooldown && progress) {
+            action_progress(c, x, y, height, progress[i]);
         }
     }
 }
 
-static void teleport_slot(canvas_t c, const match_t *match, uint8_t glow, bool locked)
+static void teleport_slot(canvas_t c, const match_t *match, const match_signals_t *signals)
 {
     if (c.bottom <= TP_Y || c.top >= TP_Y + ITEM_FRAME_HEIGHT) {
         return;
@@ -666,6 +758,8 @@ static void teleport_slot(canvas_t c, const match_t *match, uint8_t glow, bool l
     bool present = tp->name[0] != '\0';
     key_action_t action = match_teleport_state(match);
     bool ready = action.state == KEY_READY;
+    const uint8_t glow = signals ? signals->teleport_glow : 0;
+    const bool locked = signals && signals->teleport_lock;
     int seconds = present && tp->cooldown > 0 ? tp->cooldown : 0;
     int y = TP_Y;
     int center = SPECIAL_X + FRAME_SIZE / 2;
@@ -682,6 +776,7 @@ static void teleport_slot(canvas_t c, const match_t *match, uint8_t glow, bool l
         action_charges(c, SPECIAL_X, y, ITEM_FRAME_HEIGHT, tp->charges);
     }
     if (ready) rect(c, center - 9, y + ITEM_FRAME_HEIGHT - 1, 18, 1, GREEN);
+    else if (seconds && signals) action_progress(c, SPECIAL_X, y, ITEM_FRAME_HEIGHT, signals->teleport_progress);
 }
 
 static void farm_stats(canvas_t c, const match_t *match, const match_signals_t *signals)
@@ -694,6 +789,14 @@ static void farm_stats(canvas_t c, const match_t *match, const match_signals_t *
     snprintf(text, sizeof(text), "%.5s / %.5s", last_hits, denies);
     centered(c, 272, 83, 1, MUTED, "LH / DN");
     centered(c, 272, 93, 1, WHITE, text);
+    if (signals && signals->live_lh_hint) {
+        const int delta = signals->live_lh_delta;
+        compact(last_hits, delta < 0 ? -delta : delta);
+        snprintf(text, sizeof(text), "LH AT 10 %c%.4s", delta < 0 ? '-' : '+', last_hits);
+        centered(c, 272, 102, 1, delta < 0 ? RED : delta > 0 ? GREEN : MUTED, text);
+        centered(c, 272, 112, 1, MUTED, "VS LAST");
+        return;
+    }
     int total = 0;
     if (signals) {
         for (int i = 0; i < FARM_MINUTES; ++i) {
@@ -755,7 +858,7 @@ static void event_item_details(canvas_t c, const match_notice_t *notice)
         const notice_item_t *item = &notice->items[i];
         int x = 98 + 84 * i;
         icon_t icon;
-        if (icon_find(item->icon, &icon)) small_sprite(c, x, 206, 20, 17, &icon);
+        if (icon_find(item->icon, &icon)) small_sprite(c, x, 206, 20, 17, &icon, false);
         char clock[16];
         time_label(clock, item->clock);
         label(c, x + 24, 211, 1, WHITE, clock);
@@ -797,15 +900,22 @@ static void match_strip(canvas_t c, screen_t screen, const match_t *match,
     const dashboard_link_t *link, const match_signals_t *signals)
 {
     if (c.bottom <= STRIP_Y) return;
+    if (screen == SCREEN_LAST_FRAME) {
+        char age[12] = "--";
+        if (link->packet_age >= 0) snprintf(age, sizeof(age), "%uS", (unsigned)link->packet_age);
+        rounded(c, 8, STRIP_Y, 304, 33, SURFACE);
+        rect(c, 14, 205, 2, 21, GOLD);
+        label(c, 22, 208, 2, GOLD, "GSI STALE");
+        label(c, 306 - (int)strlen(age) * DISPLAY_GLYPH_ADVANCE * 2, 208, 2, GOLD, age);
+        return;
+    }
     const char *status = NULL;
     const match_notice_t *notice = NULL;
     char text[48];
     uint16_t color = GOLD;
     bool both = false;
-    if (screen == SCREEN_LAST_FRAME) {
-        snprintf(text, sizeof(text), "GSI STALE / %dS", link->packet_age);
-        status = text;
-    } else if (match->paused) {
+    bool fight = false;
+    if (match->paused) {
         status = "PAUSED";
     } else if (match->phase == MATCH_PRE_GAME) {
         status = "PRE GAME";
@@ -821,6 +931,7 @@ static void match_strip(canvas_t c, screen_t screen, const match_t *match,
         fight_text(text, signals->fight);
         status = text;
         color = signals->fight.deaths ? RED : GREEN;
+        fight = true;
     } else if (signals && signals->notice.kind != NOTICE_NONE && signals->notice.kind != NOTICE_LOW_HP) {
         notice = &signals->notice;
         color = notice_text(notice, text);
@@ -850,92 +961,216 @@ static void match_strip(canvas_t c, screen_t screen, const match_t *match,
         label(c, 176, 212, 1, GOLD, "NO TP SCROLLS");
     } else if (notice && notice->kind == NOTICE_ITEM && notice->items[0].icon) {
         event_item_details(c, notice);
+    } else if (fight) {
+        int count = 0;
+        icon_t icons[3];
+        for (int i = 0; i < 3; ++i) {
+            if (icon_find(signals->fight_ready_icons[i], &icons[count])) ++count;
+        }
+        const int available = 280 - count * 23;
+        const bool separate = count && (int)strlen(status) * DISPLAY_GLYPH_ADVANCE > available;
+        const int scale = fitted_scale(status, separate ? 280 : available, separate ? 1 : 2);
+        label(c, 22, separate ? 204 : STRIP_Y + (33 - 7 * scale) / 2, scale, color, status);
+        for (int i = 0; i < count; ++i) {
+            const int x = 306 - (count - i) * 23;
+            small_sprite(c, x, separate ? 214 : 207, 18, 16, &icons[i], false);
+            rect(c, x + 3, separate ? 230 : 223, 12, 1, GREEN);
+        }
     } else {
         int scale = fitted_scale(status, 280, 2);
         label(c, 22, STRIP_Y + (33 - 7 * scale) / 2, scale, color, status);
     }
 }
 
-static void last_match_card(canvas_t c, const match_t *match)
-{
-    bool known = match->team != TEAM_UNKNOWN && match->winner != TEAM_UNKNOWN;
-    bool win = known && match->team == match->winner;
-    centered(c, 160, 54, 1, MUTED, "LAST MATCH");
-    centered(c, 160, 69, 3, !known ? WHITE : win ? GREEN : RED,
-        !known ? "MATCH COMPLETE" : win ? "VICTORY" : "DEFEAT");
-    centered(c, 160, 102, 2, WHITE, match->hero[0] ? match->hero : "HERO UNKNOWN");
+typedef struct {
+    const char *title[2], *hint[2];
+    uint16_t color;
+} service_status_t;
 
-    char clock[16], kills[8], deaths[8], assists[8], line[32];
-    time_label(clock, match->clock);
-    compact(kills, match->kills);
-    compact(deaths, match->deaths);
-    compact(assists, match->assists);
-    snprintf(line, sizeof(line), "K/D/A %s/%s/%s", kills, deaths, assists);
-    centered(c, 101, 132, 1, MUTED, line);
-    snprintf(line, sizeof(line), "TIME %s", clock);
-    centered(c, 237, 132, 1, MUTED, line);
-}
-
-static void waiting(canvas_t c, screen_t screen, const dashboard_link_t *link, const match_t *match)
+static service_status_t service_status(screen_t screen, match_phase_t phase, const dashboard_link_t *link)
 {
-    const char *message = "WAITING FOR GSI";
-    const char *detail = "OPEN GSISTAT TRACKER ON PC";
-    uint16_t accent = BLUE;
     if (screen == SCREEN_BOOT) {
-        message = "STARTING";
-        detail = "INITIALIZING CONNECTIONS";
-    } else if (screen == SCREEN_SETUP) {
-        message = "WI-FI SETUP";
-        detail = "JOIN THIS NETWORK IN WINDOWS";
-        accent = GOLD;
-    } else if (screen == SCREEN_WIFI) {
-        message = "CONNECTING WI-FI";
-        detail = "CHECK ROUTER OR CONNECT USB";
-    } else if (screen == SCREEN_STALE) {
-        message = "GSI SIGNAL LOST";
-        detail = link->source == GSI_SOURCE_USB && !link->usb ? "USB DISCONNECTED" :
-            link->source == GSI_SOURCE_WIFI && !link->ip[0] ? "WI-FI DISCONNECTED" :
-            "CHECK DOTA 2 AND THE PC APP";
-        accent = RED;
-    } else if (match->phase == MATCH_DRAFT) {
-        message = "HERO SELECTION";
-        detail = "WAITING FOR THE MATCH TO START";
-    } else if (match->phase == MATCH_SPECTATOR) {
-        message = "SPECTATOR MODE";
-        detail = "JOIN AS A PLAYER TO SEE STATS";
+        return (service_status_t){{"STARTING", "DEVICE"}, {"PREPARING CONNECTIONS", ""}, BLUE};
     }
-
-    label(c, 14, 17, 1, MUTED, "GSI TRACKER");
-    rect(c, 14, 29, 292, 1, BORDER);
-    rounded(c, 14, 43, 292, 116, SURFACE);
-    rect(c, 15, 52, 2, 97, accent);
-    if (screen == SCREEN_WAITING && match->phase == MATCH_FINISHED) {
-        last_match_card(c, match);
-    } else {
-        centered(c, 160, 60, 3, WHITE, "DOTA 2");
-        centered(c, 160, 106, 2, accent, message);
-        centered(c, 160, 134, 1, MUTED, detail);
-    }
-    rounded(c, 14, 170, 292, 52, SURFACE);
     if (screen == SCREEN_SETUP) {
-        label(c, 25, 178, 1, GOLD, link->ap_name);
-        label(c, 25, 191, 1, WHITE, link->ap_key);
-        label(c, 25, 205, 1, MUTED, "SETUP ADDRESS 192.168.4.1");
-    } else if (*link->ip) {
-        label(c, 25, 179, 1, GREEN, "WI-FI CONNECTED");
-        label(c, 25, 195, 2, WHITE, link->ip);
-        label(c, 252, 196, 1, MUTED, "8080");
-    } else {
-        label(c, 25, 180, 1, MUTED, "WI-FI IP NOT AVAILABLE");
-#ifdef CONFIG_TRACKER_HAS_USB
-        label(c, 25, 195, 1, WHITE, link->usb ? "USB CONNECTED" : "USB DISCONNECTED");
+        return (service_status_t){{"WI-FI", "SETUP"}, {"JOIN THIS NETWORK ON PC", "OPEN DEVICE IN GSI TRACKER"}, GOLD};
+    }
+    if (screen == SCREEN_WIFI) {
+#if defined(CONFIG_TRACKER_HAS_WIFI) && defined(CONFIG_TRACKER_HAS_USB)
+        return (service_status_t){{"WI-FI", "CONNECTING"}, {"CHECK THE ROUTER", "OR CONNECT USB"}, BLUE};
+#elif defined(CONFIG_TRACKER_HAS_WIFI)
+        return (service_status_t){{"WI-FI", "CONNECTING"}, {"CHECK THE ROUTER", ""}, BLUE};
+#else
+        return (service_status_t){{"WAITING", "FOR USB"}, {"CONNECT THE USB CABLE", ""}, BLUE};
 #endif
     }
-    if (screen != SCREEN_SETUP && link->packet_age >= 0) {
-        char age[32];
-        const char *origin = link->source == GSI_SOURCE_USB ? "USB" : "WI-FI";
-        snprintf(age, sizeof(age), "%s GSI %dS AGO", origin, link->packet_age);
-        label(c, 25, 223, 1, MUTED, age);
+    if (screen == SCREEN_STALE) {
+        if (link->source == GSI_SOURCE_USB && !link->usb) {
+            return (service_status_t){{"GSI SIGNAL", "LOST"}, {"USB DISCONNECTED", "CHECK THE USB CABLE"}, RED};
+        }
+        if (link->source == GSI_SOURCE_WIFI && !link->ip[0]) {
+            return (service_status_t){{"GSI SIGNAL", "LOST"}, {"WI-FI DISCONNECTED", "CHECK THE NETWORK"}, RED};
+        }
+        return (service_status_t){{"GSI SIGNAL", "LOST"}, {"CHECK DOTA 2", "AND TRACKER ON PC"}, RED};
+    }
+    if (phase == MATCH_DRAFT) {
+        return (service_status_t){{"HERO", "SELECTION"}, {"THE MATCH HUD OPENS", "WHEN THE GAME STARTS"}, BLUE};
+    }
+    if (phase == MATCH_SPECTATOR) {
+        return (service_status_t){{"SPECTATOR", "MODE"}, {"JOIN AS A PLAYER", "TO SEE PLAYER STATS"}, BLUE};
+    }
+    return (service_status_t){{"WAITING", "FOR GSI"}, {"OPEN TRACKER ON PC", "THEN START DOTA 2"}, BLUE};
+}
+
+static void service_link_field(canvas_t c, int center, int width, const char *label,
+    const char *value, uint16_t color)
+{
+    int scale = fitted_scale(value, width, 2);
+    centered(c, center, 176, 1, MUTED, label);
+    centered(c, center, 194 + (14 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, color, value);
+}
+
+static void service_connection(canvas_t c, screen_t screen, const dashboard_link_t *link)
+{
+    if (c.bottom <= 165 || c.top >= 221) return;
+    const bool wifi = link->ip[0] != '\0';
+    gsi_source_t source = link->source;
+    if (screen != SCREEN_STALE &&
+        ((source == GSI_SOURCE_USB && !link->usb) || (source == GSI_SOURCE_WIFI && !wifi))) {
+        source = GSI_SOURCE_NONE;
+    }
+    if (source == GSI_SOURCE_NONE) {
+        source = link->usb ? GSI_SOURCE_USB : wifi ? GSI_SOURCE_WIFI : GSI_SOURCE_NONE;
+    }
+    const char *transport = source == GSI_SOURCE_USB ? "USB" : source == GSI_SOURCE_WIFI ? "WI-FI" : "--";
+    const bool connected = source == GSI_SOURCE_USB ? link->usb : wifi;
+    rounded(c, 12, 165, 296, 56, SURFACE);
+    rect(c, 91, 174, 1, 38, BORDER);
+    rect(c, 246, 174, 1, 38, BORDER);
+    service_link_field(c, 51, 70, "TRANSPORT", transport,
+        source == GSI_SOURCE_NONE ? MUTED : connected ? GREEN : RED);
+    service_link_field(c, 168, 144, "IP ADDRESS", wifi ? link->ip : "--", wifi ? WHITE : MUTED);
+    service_link_field(c, 277, 52, "PORT", wifi ? "8080" : "--", wifi ? WHITE : MUTED);
+}
+
+static void service_pair(canvas_t c, const char *first_label, const char *first, uint16_t first_color,
+    const char *second_label, const char *second, uint16_t second_color)
+{
+    if (c.bottom <= 165 || c.top >= 221) return;
+    rounded(c, 12, 165, 296, 56, SURFACE);
+    rect(c, 159, 174, 1, 38, BORDER);
+    service_link_field(c, 86, 138, first_label, first, first_color);
+    service_link_field(c, 234, 142, second_label, second, second_color);
+}
+
+static void service_screen(canvas_t c, screen_t screen, const dashboard_link_t *link, match_phase_t phase)
+{
+    if (c.top < 30) {
+        label(c, 12, 12, 1, MUTED, "GSI TRACKER");
+        rect(c, 12, 29, 296, 1, BORDER);
+    }
+    if (c.bottom > 52 && c.top < 142) {
+        service_status_t status = service_status(screen, phase, link);
+        rect(c, 12, 52, 2, 52, status.color);
+        for (int i = 0; i < 2; ++i) {
+            label(c, 21, 52 + i * 27, 3, status.color, status.title[i]);
+            label(c, 21, 122 + i * 13, 1, WHITE, status.hint[i]);
+        }
+        char age[12] = "--";
+        if (link->packet_age >= 0) snprintf(age, sizeof(age), "%uS", (unsigned)link->packet_age);
+        const char *title = "LAST GSI";
+        const char *value = age;
+        uint16_t color = screen == SCREEN_STALE ? RED : link->packet_age < 0 ? MUTED : WHITE;
+        if (screen == SCREEN_BOOT) {
+            title = "DISPLAY";
+            value = "OK";
+            color = GREEN;
+        } else if (screen == SCREEN_SETUP) {
+            title = "SETUP IP";
+            value = "192.168.4.1";
+            color = WHITE;
+        } else if (screen == SCREEN_WIFI) {
+#ifdef CONFIG_TRACKER_HAS_WIFI
+            title = "IP ADDRESS";
+#else
+            title = "USB LINK";
+#endif
+            value = "--";
+            color = MUTED;
+        }
+        int scale = fitted_scale(value, 73, 4);
+        rounded(c, 221, 52, 87, 83, SURFACE);
+        centered(c, 264, 65, 1, MUTED, title);
+        centered(c, 264, 90 + (28 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, color, value);
+    }
+    if (screen == SCREEN_SETUP) {
+        service_pair(c, "NETWORK NAME", link->ap_name[0] ? link->ap_name : "--", WHITE,
+            "SETUP KEY", link->ap_key[0] ? link->ap_key : "--", GOLD);
+    } else if (screen == SCREEN_BOOT) {
+#if defined(CONFIG_TRACKER_HAS_USB) && defined(CONFIG_TRACKER_HAS_WIFI)
+        const char *transport = "USB / WI-FI";
+#elif defined(CONFIG_TRACKER_HAS_WIFI)
+        const char *transport = "WI-FI";
+#else
+        const char *transport = "USB";
+#endif
+        service_pair(c, "TRANSPORT", transport, WHITE, "GSI", "WAITING", BLUE);
+    } else if (screen == SCREEN_WIFI) {
+#ifdef CONFIG_TRACKER_HAS_USB
+        service_pair(c, "USB", link->usb ? "CONNECTED" : "OFFLINE", link->usb ? GREEN : MUTED,
+            "GSI", "WAITING", BLUE);
+#else
+        service_pair(c, "TRANSPORT", "WI-FI", WHITE, "GSI", "WAITING", BLUE);
+#endif
+    } else {
+        service_connection(c, screen, link);
+    }
+}
+
+static void last_match_screen(canvas_t c, const dashboard_link_t *link, const match_t *match)
+{
+    if (c.top < 29) {
+        label(c, 8, 10, 1, MUTED, "GSI TRACKER");
+        label(c, 223, 10, 1, BLUE, "WAITING FOR GSI");
+        rect(c, 8, 28, 304, 1, BORDER);
+    }
+    if (c.bottom > 42 && c.top < 152) {
+        label(c, 8, 42, 1, MUTED, "LAST MATCH");
+        result_hero(c, 57, 56, 42, 75, 63, 86, match);
+        uint16_t color;
+        const char *result = match_result(match, &color);
+        label(c, 8, 110, fitted_scale(result, 149, 3), color, result);
+        char value[8], score[16];
+        count_label(value, team_score(match, TEAM_RADIANT));
+        snprintf(score, sizeof(score), "RAD %s", value);
+        label(c, 8, 141, 1, GREEN, score);
+        count_label(value, team_score(match, TEAM_DIRE));
+        snprintf(score, sizeof(score), "DIRE %s", value);
+        label(c, 149 - (int)strlen(score) * DISPLAY_GLYPH_ADVANCE, 141, 1, RED, score);
+
+        rounded(c, 169, 42, 143, 110, SURFACE);
+        char clock[16], kda[27], gpm[8];
+        match_clock(clock, match->clock);
+        match_kda(kda, match);
+        compact(gpm, match->gpm);
+        const char *const titles[] = {"TIME", "K/D/A", "GPM"};
+        const char *const values[] = {clock, kda, gpm};
+        for (int i = 0; i < 3; ++i) {
+            int y = 52 + i * 34;
+            int scale = fitted_scale(values[i], 82, 2);
+            label(c, 177, y + 4, 1, MUTED, titles[i]);
+            label(c, 303 - (int)strlen(values[i]) * DISPLAY_GLYPH_ADVANCE * scale,
+                y + (14 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, i == 2 ? GOLD : WHITE, values[i]);
+            if (i < 2) rect(c, 177, y + 23, 125, 1, BORDER);
+        }
+    }
+    service_connection(c, SCREEN_WAITING, link);
+    if (c.bottom > 226) {
+        char age[16] = "--";
+        if (link->packet_age >= 0) snprintf(age, sizeof(age), "%uS AGO", (unsigned)link->packet_age);
+        label(c, 12, 227, 1, MUTED, "LAST GSI");
+        label(c, 309 - (int)strlen(age) * DISPLAY_GLYPH_ADVANCE, 227, 1,
+            link->packet_age >= 0 ? WHITE : MUTED, age);
     }
 }
 
@@ -989,22 +1224,22 @@ esp_err_t dashboard_draw(screen_t screen, const dashboard_link_t *link, const ma
             summary(canvas, match, signals);
         } else if ((screen == SCREEN_MATCH || screen == SCREEN_LAST_FRAME) &&
             (match->phase == MATCH_PRE_GAME || match->phase == MATCH_LIVE)) {
-            match_header(canvas, match);
+            match_header(canvas, match, signals ? signals->lead_flash : TEAM_UNKNOWN);
             if (match->phase == MATCH_LIVE && match->alive == 0) death_panel(canvas, match);
             else hero_panel(canvas, match, signals);
-            action_slots(canvas, match->abilities, GSI_ABILITY_SLOTS, false,
-                signals ? signals->ability_glow : NULL, signals ? signals->skill_locks : 0);
+            action_slots(canvas, match->abilities, GSI_ABILITY_SLOTS, false, signals);
             farm_stats(canvas, match, signals);
             rect(canvas, 8, 122, 304, 1, BORDER);
-            action_slots(canvas, match->items, GSI_ITEM_SLOTS, true,
-                signals ? signals->item_glow : NULL, signals ? signals->item_locks : 0);
+            action_slots(canvas, match->items, GSI_ITEM_SLOTS, true, signals);
             rect(canvas, 117, 128, 1, 61, BORDER);
-            teleport_slot(canvas, match, signals ? signals->teleport_glow : 0, signals && signals->teleport_lock);
+            teleport_slot(canvas, match, signals);
             buyback(canvas, match);
             match_economy(canvas, match);
             match_strip(canvas, screen, match, link, signals);
+        } else if (screen == SCREEN_WAITING && match->phase == MATCH_FINISHED) {
+            last_match_screen(canvas, link, match);
         } else if (screen != SCREEN_BLANK) {
-            waiting(canvas, screen, link, match);
+            service_screen(canvas, screen, link, match->phase);
         }
         esp_err_t error = present_stripe(y);
         if (error != ESP_OK) {

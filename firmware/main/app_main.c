@@ -24,27 +24,46 @@ typedef struct {
 static QueueHandle_t latest;
 static SemaphoreHandle_t receive_lock;
 
-static void archive_match(nvs_handle_t archive, match_view_t *view, uint64_t *attempted)
+static esp_err_t load_hero_history(nvs_handle_t archive, uint32_t hero, hero_history_t *history)
+{
+    *history = (hero_history_t){.best_gpm = GSI_UNKNOWN, .best_lh_at_10 = GSI_UNKNOWN};
+    char key[9];
+    snprintf(key, sizeof(key), "%08" PRIX32, hero);
+    size_t length = sizeof(*history);
+    esp_err_t error = nvs_get_blob(archive, key, history, &length);
+    if (error == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (error != ESP_OK) return error;
+    if (length == sizeof(history->last)) {
+        // Records from the earlier firmware contain only the last match.
+        history->best_gpm = history->last.gpm;
+        history->best_lh_at_10 = history->last.lh_at_10;
+    } else if (length != sizeof(*history)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    return ESP_OK;
+}
+
+static void archive_match(nvs_handle_t archive, match_view_t *view, uint64_t *attempted,
+    hero_history_t *history)
 {
     match_record_t current;
-    if (!match_view_record(view, &current) || *attempted == current.match_id) return;
+    if (!match_view_record(view, &current) || *attempted == current.match_id ||
+        history->last.match_id >= current.match_id) return;
     *attempted = current.match_id;
 
     char key[9];
     snprintf(key, sizeof(key), "%08" PRIX32, view->last.hero_icon);
-    match_record_t previous;
-    size_t length = sizeof(previous);
-    esp_err_t error = nvs_get_blob(archive, key, &previous, &length);
-    if (error == ESP_OK && length == sizeof(previous)) {
-        if (previous.match_id == current.match_id) return;
-        view->comparison = match_record_compare(&current, &previous);
-    } else if (error != ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGW("tracker", "Could not read match record: %s", esp_err_to_name(error));
-        return;
-    }
-    error = nvs_set_blob(archive, key, &current, sizeof(current));
+    hero_history_t next = *history;
+    view->comparison = match_record_compare(&current, &history->last);
+    const uint8_t records = match_history_update(&next, current);
+    esp_err_t error = nvs_set_blob(archive, key, &next, sizeof(next));
     if (error == ESP_OK) error = nvs_commit(archive);
-    if (error != ESP_OK) ESP_LOGW("tracker", "Could not save match record: %s", esp_err_to_name(error));
+    if (error == ESP_OK) {
+        *history = next;
+        view->records = records;
+    } else {
+        ESP_LOGW("tracker", "Could not save match record: %s", esp_err_to_name(error));
+    }
 }
 
 gsi_result_t transport_publish(char *body, size_t length, gsi_source_t source)
@@ -81,6 +100,9 @@ void app_main(void)
     nvs_handle_t archive;
     const bool archive_available = nvs_open("hero_records_v1", NVS_READWRITE, &archive) == ESP_OK;
     uint64_t archive_attempted = 0;
+    uint32_t archive_hero = 0;
+    bool history_loaded = false;
+    hero_history_t history;
 
     latest = xQueueCreate(1, sizeof(update_t));
     receive_lock = xSemaphoreCreateMutex();
@@ -120,8 +142,14 @@ void app_main(void)
         if (received) {
             match_view_hold_pause(&view, &update.match, update.received_at);
             match_view_accept(&view, &update.match, update.received_at);
-            if (archive_available && update.match.phase == MATCH_FINISHED) {
-                archive_match(archive, &view, &archive_attempted);
+            if (archive_available && view.last.hero_icon && archive_hero != view.last.hero_icon) {
+                archive_hero = view.last.hero_icon;
+                esp_err_t error = load_hero_history(archive, archive_hero, &history);
+                history_loaded = error == ESP_OK;
+                if (!history_loaded) ESP_LOGW("tracker", "Could not read match record: %s", esp_err_to_name(error));
+            }
+            if (history_loaded && update.match.phase == MATCH_FINISHED) {
+                archive_match(archive, &view, &archive_attempted, &history);
             }
             if (update.received_at != 0 &&
                 (update.match.phase != MATCH_FINISHED || view.finished_at == update.received_at)) {
@@ -170,9 +198,13 @@ void app_main(void)
         match_signals_t signals = {0};
         if (has_frame) {
             signals = match_view_signals(&view, now);
+            if (screen == SCREEN_MATCH && history_loaded) match_view_live_comparison(&view, &history, now, &signals);
             if (screen == SCREEN_LAST_FRAME) {
                 signals.notice = (match_notice_t){0};
                 signals.fight = (fight_delta_t){0};
+                memset(signals.fight_ready_icons, 0, sizeof(signals.fight_ready_icons));
+                memset(signals.skill_levels, 0, sizeof(signals.skill_levels));
+                signals.lead_flash = TEAM_UNKNOWN;
                 signals.hp_glow = 0;
                 signals.teleport_glow = 0;
                 signals.buyback_ready_hint = false;

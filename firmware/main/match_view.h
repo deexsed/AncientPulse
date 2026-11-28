@@ -33,17 +33,37 @@ typedef struct {
 } match_delta_t;
 
 typedef struct {
+    match_record_t last;
+    int32_t best_gpm, best_lh_at_10;
+} hero_history_t;
+
+enum { RECORD_GPM = 1, RECORD_LH_AT_10 = 2 };
+
+typedef struct {
+    int cooldown_span;
+    int64_t leveled_at;
+} action_visual_t;
+
+typedef struct {
     farm_minute_t farm[FARM_MINUTES];
     match_notice_t notice;
     fight_delta_t fight;
     uint8_t skill_locks, item_locks;
     bool teleport_lock;
     int best_last_hits, best_minute, peak_gpm;
+    int farm_last_minute;
     int item_clock[GSI_ITEM_SLOTS - 1];
     uint8_t ability_glow[GSI_ABILITY_SLOTS], item_glow[GSI_ITEM_SLOTS];
     uint8_t hp_glow, teleport_glow;
     uint8_t hp_trail_opacity;
     int hp_trail_from, hp_lost;
+    int live_lh_delta;
+    bool live_lh_hint;
+    uint8_t skill_levels[GSI_ABILITY_SLOTS], skill_progress[GSI_ABILITY_SLOTS];
+    uint8_t item_progress[GSI_ITEM_SLOTS], teleport_progress;
+    uint32_t fight_ready_icons[3];
+    team_t lead_flash;
+    uint8_t records;
     bool low_hp;
     bool buyback_ready_hint, teleport_empty_hint, respawn_hint;
     match_delta_t comparison;
@@ -63,6 +83,12 @@ typedef struct {
     int64_t buyback_hint_at, teleport_hint_at;
     int64_t hp_lost_at, respawn_hint_at;
     int hp_trail_from, lh_at_10;
+    int64_t lh_at_10_at, lead_at;
+    action_visual_t skill_visual[GSI_ABILITY_SLOTS], item_visual[GSI_ITEM_SLOTS], teleport_visual;
+    uint32_t fight_ready_icons[3];
+    int64_t fight_ready_at[3];
+    team_t last_leader;
+    uint8_t records;
     match_delta_t comparison;
     match_notices_t notices;
     uint8_t skill_locks, item_locks;
@@ -83,3 +109,6 @@ void match_key_actions(const match_t *match, key_action_t actions[KEY_ACTION_COU
 match_feed_t match_feed_state(int64_t age_us);
 bool match_view_record(const match_view_t *view, match_record_t *record);
 match_delta_t match_record_compare(const match_record_t *current, const match_record_t *previous);
+uint8_t match_history_update(hero_history_t *history, match_record_t record);
+void match_view_live_comparison(const match_view_t *view, const hero_history_t *history,
+    int64_t now, match_signals_t *signals);

@@ -9,6 +9,8 @@ static const int64_t CONTINUITY_US = INT64_C(8000000);
 static const int64_t HINT_US = INT64_C(4000000);
 static const int64_t HP_TRAIL_US = INT64_C(1200000);
 static const int64_t RESPAWN_HINT_US = INT64_C(2400000);
+static const int64_t LEVEL_HINT_US = INT64_C(1150000);
+static const int64_t LEAD_HINT_US = INT64_C(1400000);
 static const farm_minute_t missing = {GSI_UNKNOWN, GSI_UNKNOWN};
 
 void match_view_init(match_view_t *view)
@@ -308,6 +310,60 @@ static void accept_locks(match_view_t *view, const match_t *match, int64_t now, 
         locked(&view->last.teleport, &match->teleport);
 }
 
+static void accept_action_visual(action_visual_t *visual, const action_t *old,
+    const action_t *current, bool fresh, bool paused, int64_t now)
+{
+    if (!fresh || !current->icon || current->icon != old->icon) {
+        *visual = (action_visual_t){0};
+        return;
+    }
+    if (!paused && old->level >= 0 && current->level > old->level) visual->leveled_at = now;
+    if (!paused && old->cooldown == 0 && current->cooldown > 0) {
+        visual->cooldown_span = current->cooldown;
+    } else if (current->cooldown <= 0 || current->cooldown > visual->cooldown_span) {
+        visual->cooldown_span = 0;
+    }
+}
+
+static int team_score(const match_t *match, team_t team)
+{
+    const int score = team == TEAM_RADIANT ? match->radiant_score : match->dire_score;
+    return score == GSI_UNKNOWN && match->team == team ? match->team_score : score;
+}
+
+static void accept_visuals(match_view_t *view, const match_t *match, int64_t now, bool fresh)
+{
+    const match_t *old = &view->last;
+    const bool paused = match->paused || old->paused;
+    for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) {
+        accept_action_visual(&view->skill_visual[i], &old->abilities[i], &match->abilities[i], fresh, paused, now);
+    }
+    for (int i = 0; i < GSI_ITEM_SLOTS; ++i) {
+        accept_action_visual(&view->item_visual[i], &old->items[i], &match->items[i], fresh, paused, now);
+    }
+    accept_action_visual(&view->teleport_visual, &old->teleport, &match->teleport, fresh, paused, now);
+    const int radiant = team_score(match, TEAM_RADIANT), dire = team_score(match, TEAM_DIRE);
+    if (!fresh || paused || radiant < 0 || dire < 0) {
+        view->lead_at = 0;
+        view->last_leader = TEAM_UNKNOWN;
+    }
+    if (radiant >= 0 && dire >= 0 && radiant != dire && !paused && match->phase == MATCH_LIVE) {
+        const team_t leader = radiant > dire ? TEAM_RADIANT : TEAM_DIRE;
+        if (fresh && view->last_leader != TEAM_UNKNOWN && leader != view->last_leader) view->lead_at = now;
+        view->last_leader = leader;
+    } else if (radiant == dire) {
+        view->lead_at = 0;
+    }
+}
+
+static void remember_fight_ready(match_view_t *view, int key, uint32_t icon, int64_t now)
+{
+    if (now < view->notices.fight_until) {
+        view->fight_ready_icons[key] = icon;
+        view->fight_ready_at[key] = now;
+    }
+}
+
 static bool track_items(match_view_t *view, const match_t *match, bool recent,
     int prior_slots[GSI_OWNED_SLOTS])
 {
@@ -386,11 +442,14 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
     }
     bool recent = view->last_at && received_at - view->last_at < CONTINUITY_US;
     bool continuous = recent && match->phase == MATCH_LIVE && view->last.phase == MATCH_LIVE;
+    const bool fresh = continuous && match_feed_state(received_at - view->last_at) == MATCH_FEED_FRESH;
+    accept_visuals(view, match, received_at, fresh);
     accept_locks(view, match, received_at, continuous);
     if (match->phase == MATCH_LIVE && view->lh_at_10 == GSI_UNKNOWN && match->last_hits >= 0 &&
         (match->clock == 600 || (continuous && match->clock > 600 && match->clock <= 602 &&
          view->last.clock >= 598 && view->last.clock < 600 && view->last.last_hits == match->last_hits))) {
         view->lh_at_10 = match->last_hits;
+        view->lh_at_10_at = received_at;
     }
     accept_hints(view, match, received_at, continuous);
     bool inventory_playing = (match->phase == MATCH_LIVE || match->phase == MATCH_PRE_GAME) &&
@@ -405,11 +464,17 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
         for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) {
             accept_ready(&view->ability_ready_at[i], &view->last.abilities[i], &match->abilities[i],
                 match->abilities[i].ultimate, received_at);
+            if (view->ability_ready_at[i] == received_at && fresh)
+                remember_fight_ready(view, KEY_ULT, match->abilities[i].icon, received_at);
         }
         for (int i = 0; i < GSI_ITEM_SLOTS; ++i) {
             accept_ready(&view->item_ready_at[i], &view->last.items[i], &match->items[i],
                 match_item_is_blink(match->items[i].icon) || match->items[i].icon == icon_id("item_black_king_bar"),
                 received_at);
+            if (view->item_ready_at[i] == received_at && fresh) {
+                int key = match_item_is_blink(match->items[i].icon) ? KEY_BLINK : KEY_BKB;
+                remember_fight_ready(view, key, match->items[i].icon, received_at);
+            }
         }
         accept_ready(&view->teleport_ready_at, &view->last.teleport, &match->teleport,
             match_teleport_state(match).state == KEY_READY, received_at);
@@ -465,6 +530,33 @@ match_delta_t match_record_compare(const match_record_t *current, const match_re
     };
 }
 
+uint8_t match_history_update(hero_history_t *history, match_record_t record)
+{
+    if (!record.match_id || history->last.match_id >= record.match_id) return 0;
+    uint8_t records = 0;
+    if (record.gpm >= 0 && record.gpm > history->best_gpm) {
+        if (history->best_gpm >= 0) records |= RECORD_GPM;
+        history->best_gpm = record.gpm;
+    }
+    if (record.lh_at_10 >= 0 && record.lh_at_10 > history->best_lh_at_10) {
+        if (history->best_lh_at_10 >= 0) records |= RECORD_LH_AT_10;
+        history->best_lh_at_10 = record.lh_at_10;
+    }
+    history->last = record;
+    return records;
+}
+
+void match_view_live_comparison(const match_view_t *view, const hero_history_t *history,
+    int64_t now, match_signals_t *signals)
+{
+    if (view->last.phase != MATCH_LIVE || view->last.paused || !view->last.match_id ||
+        !history->last.match_id || history->last.match_id >= view->last.match_id ||
+        history->last.lh_at_10 < 0 || view->lh_at_10 < 0 ||
+        !view->lh_at_10_at || now - view->lh_at_10_at >= INT64_C(5500000)) return;
+    signals->live_lh_delta = view->lh_at_10 - history->last.lh_at_10;
+    signals->live_lh_hint = true;
+}
+
 void match_view_tick(match_view_t *view, int64_t now)
 {
     match_notices_tick(&view->notices, now);
@@ -491,6 +583,12 @@ static uint8_t glow(int64_t started_at, int64_t now, bool *animating)
     return (uint8_t)(ramp * ramp * 240 / (INT64_C(360000) * 360000));
 }
 
+static uint8_t cooldown_progress(const action_visual_t *visual, int seconds)
+{
+    if (visual->cooldown_span <= 0 || seconds <= 0 || seconds > visual->cooldown_span) return 0;
+    return (uint8_t)(((int64_t)seconds * 100 + visual->cooldown_span - 1) / visual->cooldown_span);
+}
+
 match_signals_t match_view_signals(const match_view_t *view, int64_t now)
 {
     match_signals_t signals = {
@@ -498,21 +596,34 @@ match_signals_t match_view_signals(const match_view_t *view, int64_t now)
         .fight = now < view->notices.fight_until ? view->notices.fight : (fight_delta_t){0},
         .skill_locks = view->skill_locks, .item_locks = view->item_locks, .teleport_lock = view->teleport_lock,
         .best_last_hits = view->best_last_hits, .best_minute = view->best_minute,
+        .farm_last_minute = view->minute,
         .peak_gpm = view->peak_gpm,
         .buyback_ready_hint = view->buyback_hint_at != 0 && now - view->buyback_hint_at < HINT_US,
         .teleport_empty_hint = view->teleport_hint_at != 0 && now - view->teleport_hint_at < HINT_US,
         .respawn_hint = view->respawn_hint_at != 0 && now - view->respawn_hint_at < RESPAWN_HINT_US,
         .comparison = view->comparison,
+        .records = view->records,
     };
+    if (view->lead_at && now - view->lead_at < LEAD_HINT_US) signals.lead_flash = view->last_leader;
+    for (int i = 0; i < 3; ++i) {
+        if (now < view->notices.fight_until && view->fight_ready_at[i] >= view->notices.fight_started)
+            signals.fight_ready_icons[i] = view->fight_ready_icons[i];
+    }
     memcpy(signals.farm, view->farm, sizeof(signals.farm));
     memcpy(signals.item_clock, view->item_clock, sizeof(signals.item_clock));
     for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) {
         signals.ability_glow[i] = glow(view->ability_ready_at[i], now, &signals.animating);
+        if (view->skill_visual[i].leveled_at && view->last.abilities[i].level <= UINT8_MAX && !view->last.paused &&
+            now - view->skill_visual[i].leveled_at < LEVEL_HINT_US)
+            signals.skill_levels[i] = (uint8_t)view->last.abilities[i].level;
+        signals.skill_progress[i] = cooldown_progress(&view->skill_visual[i], view->last.abilities[i].cooldown);
     }
     for (int i = 0; i < GSI_ITEM_SLOTS; ++i) {
         signals.item_glow[i] = glow(view->item_ready_at[i], now, &signals.animating);
+        signals.item_progress[i] = cooldown_progress(&view->item_visual[i], view->last.items[i].cooldown);
     }
     signals.teleport_glow = glow(view->teleport_ready_at, now, &signals.animating);
+    signals.teleport_progress = cooldown_progress(&view->teleport_visual, view->last.teleport.cooldown);
     signals.low_hp = view->notices.low_hp_latched && view->last.alive == 1 &&
         view->last.health >= 0 && view->last.max_health > 0 &&
         (int64_t)view->last.health * 100 < (int64_t)view->last.max_health * view->notices.hp_threshold;

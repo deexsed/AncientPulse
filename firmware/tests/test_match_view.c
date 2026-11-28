@@ -328,6 +328,59 @@ static int test_farm_feed_gap(void)
     return 0;
 }
 
+static int test_progress_lead_and_records(void)
+{
+    match_view_t view;
+    match_view_init(&view);
+    const uint32_t ult = icon_id("axe_culling_blade");
+    match_t match = {
+        .phase = MATCH_LIVE, .match_id = 101, .alive = 1, .clock = 598, .last_hits = 83,
+        .radiant_score = 5, .dire_score = 4,
+        .abilities = {{.icon = ult, .level = 1, .cooldown = 0, .can_cast = 1, .ultimate = true}},
+    };
+    match_view_accept(&view, &match, 1000000);
+    match.clock = 599;
+    match.abilities[0].level = 2;
+    match.abilities[0].cooldown = 20;
+    match.dire_score = 5;
+    match_view_accept(&view, &match, 1500000);
+    match_signals_t s = match_view_signals(&view, 1500000);
+    CHECK(s.skill_levels[0] == 2 && s.skill_progress[0] == 100 && s.lead_flash == TEAM_UNKNOWN);
+
+    match.clock = 600;
+    match.abilities[0].cooldown = 15;
+    match.dire_score = 6;
+    match_view_accept(&view, &match, 2000000);
+    s = match_view_signals(&view, 2000000);
+    CHECK(s.skill_progress[0] == 75 && s.lead_flash == TEAM_DIRE);
+    hero_history_t history = {.last = {100, 490, 73}, .best_gpm = 500, .best_lh_at_10 = 77};
+    match_view_live_comparison(&view, &history, 2000000, &s);
+    CHECK(s.live_lh_hint && s.live_lh_delta == 10);
+    s = match_view_signals(&view, 7500000);
+    match_view_live_comparison(&view, &history, 7500000, &s);
+    CHECK(!s.live_lh_hint);
+
+    match.clock = 601;
+    match.kills = 1;
+    match.assists = 2;
+    match.abilities[0].cooldown = 0;
+    match_view_accept(&view, &match, 2500000);
+    s = match_view_signals(&view, 2500000);
+    CHECK(s.fight_ready_icons[KEY_ULT] == ult && !s.skill_progress[0]);
+    CHECK(!match_view_signals(&view, 5000000).fight_ready_icons[KEY_ULT]);
+
+    match.abilities[0].cooldown = 8;
+    match_view_accept(&view, &match, 6000000);
+    CHECK(!match_view_signals(&view, 6000000).skill_progress[0]);
+    CHECK(!match_view_signals(&view, 6000000).lead_flash);
+    match_record_t record = {101, 550, 75};
+    CHECK(match_history_update(&history, record) == RECORD_GPM);
+    CHECK(history.best_gpm == 550 && history.best_lh_at_10 == 77 && history.last.lh_at_10 == 75);
+    CHECK(!match_history_update(&history, (match_record_t){100, 999, 99}));
+    CHECK(history.best_gpm == 550 && history.last.match_id == 101);
+    return 0;
+}
+
 int main(void)
 {
     match_view_t view;
@@ -393,11 +446,13 @@ int main(void)
     match_view_accept(&view, &finished, 5000000);
     CHECK(view.last.team == TEAM_RADIANT && view.last.winner == TEAM_RADIANT);
     CHECK(view.last.clock == 190 && view.last.kills == 5 && view.last.net_worth == 10900);
+    finished.clock = 249;
     match_view_accept(&view, &finished, 6000000);
     match_view_accept(&view, &(match_t){.phase = MATCH_IDLE}, 0);
     CHECK(match_view_summary_active(&view, 16999999));
     CHECK(!match_view_summary_active(&view, 17000000));
     CHECK(view.last.phase == MATCH_FINISHED && view.last.gpm == 275);
+    CHECK(view.last.clock == 249 && match_view_signals(&view, 7000000).farm_last_minute == 3);
     const match_t *last_summary = match_view_last_summary(&view);
     CHECK(last_summary && strcmp(last_summary->hero, "AXE") == 0 && last_summary->hero_icon != 0);
 
@@ -409,5 +464,6 @@ int main(void)
     CHECK(match_view_last_summary(&view) == NULL);
     CHECK(view.farm[3].gpm == GSI_UNKNOWN && view.farm[4].last_hits == GSI_UNKNOWN);
     return test_notices_and_items() || test_key_actions_and_priority() ||
-        test_context_hints() || test_trail_storage_and_comparison() || test_farm_feed_gap() || test_lock_and_pause();
+        test_context_hints() || test_trail_storage_and_comparison() || test_farm_feed_gap() ||
+        test_lock_and_pause() || test_progress_lead_and_records();
 }
