@@ -14,7 +14,7 @@
 enum { WIFI_ONLINE = BIT0, WIFI_RETRY = BIT1, WIFI_SETUP = BIT2 };
 static const char *TAG = "wifi";
 static EventGroupHandle_t network;
-static esp_netif_t *station;
+static esp_netif_t *station, *access_point;
 static int64_t next_attempt, offline_since;
 static bool has_ssid;
 static char ap_name[20], ap_key[13];
@@ -56,7 +56,8 @@ esp_err_t transport_wifi_start(void)
     ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "netif");
     ESP_RETURN_ON_ERROR(esp_event_loop_create_default(), TAG, "event loop");
     station = esp_netif_create_default_wifi_sta();
-    ESP_RETURN_ON_FALSE(station && esp_netif_create_default_wifi_ap(), ESP_ERR_NO_MEM, TAG, "interfaces");
+    access_point = esp_netif_create_default_wifi_ap();
+    ESP_RETURN_ON_FALSE(station && access_point, ESP_ERR_NO_MEM, TAG, "interfaces");
     const device_settings_t current = device_settings_get();
     has_ssid = current.ssid[0] != 0;
     uint8_t mac[6];
@@ -119,15 +120,20 @@ void transport_wifi_poll(int64_t now)
     }
 }
 
-bool transport_wifi_address(char address[16])
+static bool interface_address(esp_netif_t *interface, EventBits_t state, char address[16])
 {
     esp_netif_ip_info_t info;
-    if (!network || !station || !(xEventGroupGetBits(network) & WIFI_ONLINE) ||
-        esp_netif_get_ip_info(station, &info) != ESP_OK || !info.ip.addr) {
+    if (!network || !interface || !(xEventGroupGetBits(network) & state) ||
+        esp_netif_get_ip_info(interface, &info) != ESP_OK || !info.ip.addr) {
         return false;
     }
     snprintf(address, 16, IPSTR, IP2STR(&info.ip));
     return true;
+}
+
+bool transport_wifi_address(char address[16])
+{
+    return interface_address(station, WIFI_ONLINE, address);
 }
 
 bool transport_wifi_setup(char ssid[20], char key[13])
@@ -138,4 +144,9 @@ bool transport_wifi_setup(char ssid[20], char key[13])
     strcpy(ssid, ap_name);
     strcpy(key, ap_key);
     return true;
+}
+
+bool transport_wifi_setup_address(char address[16])
+{
+    return interface_address(access_point, WIFI_SETUP, address);
 }

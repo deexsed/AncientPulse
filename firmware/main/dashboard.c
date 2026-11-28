@@ -982,46 +982,6 @@ static void match_strip(canvas_t c, screen_t screen, const match_t *match,
     }
 }
 
-typedef struct {
-    const char *title[2], *hint[2];
-    uint16_t color;
-} service_status_t;
-
-static service_status_t service_status(screen_t screen, match_phase_t phase, const dashboard_link_t *link)
-{
-    if (screen == SCREEN_BOOT) {
-        return (service_status_t){{"STARTING", "DEVICE"}, {"PREPARING CONNECTIONS", ""}, BLUE};
-    }
-    if (screen == SCREEN_SETUP) {
-        return (service_status_t){{"WI-FI", "SETUP"}, {"JOIN THIS NETWORK ON PC", "OPEN DEVICE IN GSI TRACKER"}, GOLD};
-    }
-    if (screen == SCREEN_WIFI) {
-#if defined(CONFIG_TRACKER_HAS_WIFI) && defined(CONFIG_TRACKER_HAS_USB)
-        return (service_status_t){{"WI-FI", "CONNECTING"}, {"CHECK THE ROUTER", "OR CONNECT USB"}, BLUE};
-#elif defined(CONFIG_TRACKER_HAS_WIFI)
-        return (service_status_t){{"WI-FI", "CONNECTING"}, {"CHECK THE ROUTER", ""}, BLUE};
-#else
-        return (service_status_t){{"WAITING", "FOR USB"}, {"CONNECT THE USB CABLE", ""}, BLUE};
-#endif
-    }
-    if (screen == SCREEN_STALE) {
-        if (link->source == GSI_SOURCE_USB && !link->usb) {
-            return (service_status_t){{"GSI SIGNAL", "LOST"}, {"USB DISCONNECTED", "CHECK THE USB CABLE"}, RED};
-        }
-        if (link->source == GSI_SOURCE_WIFI && !link->ip[0]) {
-            return (service_status_t){{"GSI SIGNAL", "LOST"}, {"WI-FI DISCONNECTED", "CHECK THE NETWORK"}, RED};
-        }
-        return (service_status_t){{"GSI SIGNAL", "LOST"}, {"CHECK DOTA 2", "AND TRACKER ON PC"}, RED};
-    }
-    if (phase == MATCH_DRAFT) {
-        return (service_status_t){{"HERO", "SELECTION"}, {"THE MATCH HUD OPENS", "WHEN THE GAME STARTS"}, BLUE};
-    }
-    if (phase == MATCH_SPECTATOR) {
-        return (service_status_t){{"SPECTATOR", "MODE"}, {"JOIN AS A PLAYER", "TO SEE PLAYER STATS"}, BLUE};
-    }
-    return (service_status_t){{"WAITING", "FOR GSI"}, {"OPEN TRACKER ON PC", "THEN START DOTA 2"}, BLUE};
-}
-
 static void service_link_field(canvas_t c, int center, int width, const char *label,
     const char *value, uint16_t color)
 {
@@ -1053,78 +1013,198 @@ static void service_connection(canvas_t c, screen_t screen, const dashboard_link
     service_link_field(c, 277, 52, "PORT", wifi ? "8080" : "--", wifi ? WHITE : MUTED);
 }
 
-static void service_pair(canvas_t c, const char *first_label, const char *first, uint16_t first_color,
-    const char *second_label, const char *second, uint16_t second_color)
+static void service_heading(canvas_t c, const char *title, uint16_t color)
 {
-    if (c.bottom <= 165 || c.top >= 221) return;
-    rounded(c, 12, 165, 296, 56, SURFACE);
-    rect(c, 159, 174, 1, 38, BORDER);
-    service_link_field(c, 86, 138, first_label, first, first_color);
-    service_link_field(c, 234, 142, second_label, second, second_color);
+    if (c.top >= 66) return;
+    label(c, 12, 12, 1, MUTED, "GSI TRACKER");
+    rect(c, 12, 29, 296, 1, BORDER);
+    label(c, 12, 42, fitted_scale(title, 296, 3), color, title);
+    rect(c, 12, 65, 296, 1, color);
 }
 
-static void service_screen(canvas_t c, screen_t screen, const dashboard_link_t *link, match_phase_t phase)
+static void diagnostic_row(canvas_t c, int y, const char *title, const char *value, uint16_t color)
+{
+    if (c.bottom <= y || c.top >= y + 23) return;
+    const int scale = fitted_scale(value, 203, 2);
+    label(c, 20, y + 8, 1, MUTED, title);
+    label(c, 301 - (int)strlen(value) * DISPLAY_GLYPH_ADVANCE * scale,
+        y + (23 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, color, value);
+}
+
+static void recovery_screen(canvas_t c, const dashboard_link_t *link)
+{
+    service_heading(c, "WI-FI RECOVERY", GOLD);
+    label(c, 12, 76, 1, MUTED, "JOIN THIS NETWORK ON YOUR PC");
+    if (c.bottom > 92 && c.top < 183) {
+        rounded(c, 12, 92, 296, 91, SURFACE);
+        rect(c, 20, 135, 280, 1, BORDER);
+        label(c, 20, 101, 1, MUTED, "NETWORK NAME");
+        const char *name = link->ap_name[0] ? link->ap_name : "--";
+        label(c, 20, 112, fitted_scale(name, 280, 3), WHITE, name);
+        label(c, 20, 142, 1, MUTED, "WI-FI PASSWORD / SETUP KEY");
+        const char *key = link->ap_key[0] ? link->ap_key : "--";
+        label(c, 20, 153, fitted_scale(key, 280, 3), GOLD, key);
+    }
+    const char *address = link->ap_ip[0] ? link->ap_ip : "--";
+    label(c, 12, 194, 1, MUTED, "SETUP IP");
+    label(c, 309 - (int)strlen(address) * DISPLAY_GLYPH_ADVANCE, 194, 1, WHITE, address);
+    rect(c, 12, 207, 296, 1, BORDER);
+    label(c, 12, 216, 1, WHITE, "IN TRACKER, OPEN DEVICE");
+    label(c, 12, 229, 1, WHITE, "ENABLE RECOVERY NETWORK SETUP");
+}
+
+static void startup_screen(canvas_t c)
+{
+    service_heading(c, "STARTING TRACKER", BLUE);
+    label(c, 12, 76, 1, WHITE, "INITIALIZING DEVICE SERVICES");
+    rounded(c, 12, 98, 296, 70, SURFACE);
+    diagnostic_row(c, 98, "DISPLAY", "READY", GREEN);
+    rect(c, 20, 121, 280, 1, BORDER);
+#if defined(CONFIG_TRACKER_HAS_WIFI) && defined(CONFIG_TRACKER_HAS_USB)
+    diagnostic_row(c, 122, "TRANSPORTS", "USB / WI-FI", WHITE);
+#elif defined(CONFIG_TRACKER_HAS_WIFI)
+    diagnostic_row(c, 122, "TRANSPORT", "WI-FI", WHITE);
+#else
+    diagnostic_row(c, 122, "TRANSPORT", "USB", WHITE);
+#endif
+    rect(c, 20, 145, 280, 1, BORDER);
+    diagnostic_row(c, 146, "GSI FEED", "STARTING", BLUE);
+}
+
+static void diagnostic_data(canvas_t c, const dashboard_link_t *link, match_feed_t feed)
+{
+    if (c.bottom <= 92 || c.top >= 187) return;
+    rounded(c, 12, 92, 296, 95, SURFACE);
+    for (int y = 115; y <= 162; y += 23) rect(c, 20, y, 280, 1, BORDER);
+    const char *gsi = feed == MATCH_FEED_LOST ? "LOST" : link->packet_age < 0 ? "NO PACKETS" :
+        feed == MATCH_FEED_STALE ? "STALE" : "RECEIVING";
+    uint16_t gsi_color = feed == MATCH_FEED_LOST ? RED : link->packet_age < 0 ? MUTED :
+        feed == MATCH_FEED_STALE ? GOLD : GREEN;
+    diagnostic_row(c, 92, "GSI FEED", gsi, gsi_color);
+
+    char last[32] = "--";
+    if (link->packet_age >= 0) {
+        const char *source = link->source == GSI_SOURCE_USB ? "USB" :
+            link->source == GSI_SOURCE_WIFI ? "WI-FI" : "";
+        snprintf(last, sizeof(last), "%s%s%u%sS AGO", source, source[0] ? " / " : "",
+            (unsigned)link->packet_age, link->packet_age >= 999 ? "+" : "");
+    }
+    diagnostic_row(c, 116, "LAST PACKET", last, link->packet_age < 0 ? MUTED : WHITE);
+
+#ifdef CONFIG_TRACKER_HAS_USB
+    diagnostic_row(c, 139, "USB LINK", link->usb ? "CONNECTED" : "DISCONNECTED", link->usb ? GREEN : MUTED);
+#else
+    diagnostic_row(c, 139, "USB LINK", "DISABLED", MUTED);
+#endif
+#ifdef CONFIG_TRACKER_HAS_WIFI
+    if (link->ip[0]) {
+        char endpoint[24];
+        snprintf(endpoint, sizeof(endpoint), "%s:8080", link->ip);
+        diagnostic_row(c, 162, "WI-FI", endpoint, GREEN);
+    } else {
+        const char *status = !link->wifi_available ? "UNAVAILABLE" : link->ap_name[0] ? "RECOVERY AP" :
+            !link->wifi_configured ? "NOT SET UP" : "NO IP";
+        diagnostic_row(c, 162, "WI-FI", status, link->wifi_available ? GOLD : RED);
+    }
+#else
+    diagnostic_row(c, 162, "WI-FI", "DISABLED", MUTED);
+#endif
+}
+
+static void diagnostic_screen(canvas_t c, screen_t screen, const dashboard_link_t *link, match_phase_t phase)
+{
+    match_feed_t feed = screen == SCREEN_STALE ? MATCH_FEED_LOST :
+        link->packet_age >= 0 && match_feed_state((int64_t)link->packet_age * 1000000) != MATCH_FEED_FRESH ?
+            MATCH_FEED_STALE : MATCH_FEED_FRESH;
+    bool receiving = link->packet_age >= 0 && feed == MATCH_FEED_FRESH;
+    const char *title = receiving ? "WAITING FOR MATCH" : "WAITING FOR GSI";
+    const char *subtitle = receiving ? "GSI PACKETS ARE ARRIVING" : "NO CURRENT GAME DATA";
+    const char *hint = receiving ? "START OR JOIN A MATCH IN DOTA 2" : "OPEN GSI TRACKER ON THE PC";
+    const char *detail = receiving ? "" : "CHECK DOTA 2 GAME STATE INTEGRATION";
+    uint16_t color = BLUE;
+
+    if (screen == SCREEN_STALE) {
+        title = "GSI SIGNAL LOST";
+        color = RED;
+        if (link->source == GSI_SOURCE_USB && !link->usb) {
+            subtitle = "LAST USB LINK IS DISCONNECTED";
+            hint = "CHECK THE USB CABLE";
+            detail = "";
+        } else if (link->source == GSI_SOURCE_WIFI && !link->ip[0]) {
+            subtitle = "WI-FI HAS NO IP ADDRESS";
+#ifdef CONFIG_TRACKER_HAS_USB
+            hint = "CHECK WI-FI OR CONNECT USB";
+#else
+            hint = "CHECK THE WI-FI NETWORK";
+#endif
+            detail = "";
+        } else {
+            subtitle = "NO RECENT GAME DATA";
+            hint = "CHECK DOTA 2 AND GSI TRACKER ON PC";
+            detail = "";
+        }
+    } else if (phase == MATCH_SPECTATOR) {
+        title = "SPECTATING";
+        subtitle = "PLAYER HUD IS UNAVAILABLE";
+        hint = "JOIN AS A PLAYER FOR MATCH STATS";
+        detail = "";
+    } else if (screen == SCREEN_WIFI) {
+#ifdef CONFIG_TRACKER_HAS_WIFI
+        if (!link->wifi_available) {
+            title = "WI-FI UNAVAILABLE";
+            subtitle = "NETWORK SERVICE DID NOT START";
+            hint = "RESTART THE DEVICE";
+            color = RED;
+        } else if (!link->wifi_configured) {
+            title = "WI-FI NOT SET UP";
+            subtitle = "WAITING FOR RECOVERY NETWORK";
+            hint = "THEN OPEN DEVICE SETUP IN TRACKER";
+            color = GOLD;
+        } else {
+            title = "CONNECTING WI-FI";
+            subtitle = "WAITING FOR AN IP ADDRESS";
+#ifdef CONFIG_TRACKER_HAS_USB
+            hint = "CHECK THE NETWORK OR CONNECT USB";
+#else
+            hint = "CHECK THE WI-FI NETWORK";
+#endif
+        }
+#else
+        title = "CONNECT USB";
+        subtitle = "NO USB LINK";
+        hint = "CONNECT THE USB CABLE";
+#endif
+        detail = "";
+    }
+    service_heading(c, title, color);
+    label(c, 12, 76, 1, MUTED, subtitle);
+    diagnostic_data(c, link, feed);
+    rect(c, 12, 203, 2, detail[0] ? 26 : 15, color);
+    label(c, 22, 206, 1, WHITE, hint);
+    if (detail[0]) label(c, 22, 220, 1, MUTED, detail);
+}
+
+static void draft_screen(canvas_t c, const dashboard_link_t *link)
 {
     if (c.top < 30) {
         label(c, 12, 12, 1, MUTED, "GSI TRACKER");
         rect(c, 12, 29, 296, 1, BORDER);
     }
     if (c.bottom > 52 && c.top < 142) {
-        service_status_t status = service_status(screen, phase, link);
-        rect(c, 12, 52, 2, 52, status.color);
-        for (int i = 0; i < 2; ++i) {
-            label(c, 21, 52 + i * 27, 3, status.color, status.title[i]);
-            label(c, 21, 122 + i * 13, 1, WHITE, status.hint[i]);
-        }
+        rect(c, 12, 52, 2, 52, BLUE);
+        label(c, 21, 52, 3, BLUE, "HERO");
+        label(c, 21, 79, 3, BLUE, "SELECTION");
+        label(c, 21, 122, 1, WHITE, "THE MATCH HUD OPENS");
+        label(c, 21, 135, 1, WHITE, "WHEN THE GAME STARTS");
         char age[12] = "--";
         if (link->packet_age >= 0) snprintf(age, sizeof(age), "%uS", (unsigned)link->packet_age);
-        const char *title = "LAST GSI";
-        const char *value = age;
-        uint16_t color = screen == SCREEN_STALE ? RED : link->packet_age < 0 ? MUTED : WHITE;
-        if (screen == SCREEN_BOOT) {
-            title = "DISPLAY";
-            value = "OK";
-            color = GREEN;
-        } else if (screen == SCREEN_SETUP) {
-            title = "SETUP IP";
-            value = "192.168.4.1";
-            color = WHITE;
-        } else if (screen == SCREEN_WIFI) {
-#ifdef CONFIG_TRACKER_HAS_WIFI
-            title = "IP ADDRESS";
-#else
-            title = "USB LINK";
-#endif
-            value = "--";
-            color = MUTED;
-        }
-        int scale = fitted_scale(value, 73, 4);
+        int scale = fitted_scale(age, 73, 4);
         rounded(c, 221, 52, 87, 83, SURFACE);
-        centered(c, 264, 65, 1, MUTED, title);
-        centered(c, 264, 90 + (28 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, color, value);
+        centered(c, 264, 65, 1, MUTED, "LAST GSI");
+        centered(c, 264, 90 + (28 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale,
+            link->packet_age < 0 ? MUTED : WHITE, age);
     }
-    if (screen == SCREEN_SETUP) {
-        service_pair(c, "NETWORK NAME", link->ap_name[0] ? link->ap_name : "--", WHITE,
-            "SETUP KEY", link->ap_key[0] ? link->ap_key : "--", GOLD);
-    } else if (screen == SCREEN_BOOT) {
-#if defined(CONFIG_TRACKER_HAS_USB) && defined(CONFIG_TRACKER_HAS_WIFI)
-        const char *transport = "USB / WI-FI";
-#elif defined(CONFIG_TRACKER_HAS_WIFI)
-        const char *transport = "WI-FI";
-#else
-        const char *transport = "USB";
-#endif
-        service_pair(c, "TRANSPORT", transport, WHITE, "GSI", "WAITING", BLUE);
-    } else if (screen == SCREEN_WIFI) {
-#ifdef CONFIG_TRACKER_HAS_USB
-        service_pair(c, "USB", link->usb ? "CONNECTED" : "OFFLINE", link->usb ? GREEN : MUTED,
-            "GSI", "WAITING", BLUE);
-#else
-        service_pair(c, "TRANSPORT", "WI-FI", WHITE, "GSI", "WAITING", BLUE);
-#endif
-    } else {
-        service_connection(c, screen, link);
-    }
+    service_connection(c, SCREEN_MATCH, link);
 }
 
 static void last_match_screen(canvas_t c, const dashboard_link_t *link, const match_t *match)
@@ -1238,8 +1318,14 @@ esp_err_t dashboard_draw(screen_t screen, const dashboard_link_t *link, const ma
             match_strip(canvas, screen, match, link, signals);
         } else if (screen == SCREEN_WAITING && match->phase == MATCH_FINISHED) {
             last_match_screen(canvas, link, match);
+        } else if (screen == SCREEN_BOOT) {
+            startup_screen(canvas);
+        } else if (screen == SCREEN_SETUP) {
+            recovery_screen(canvas, link);
+        } else if (screen == SCREEN_MATCH && match->phase == MATCH_DRAFT) {
+            draft_screen(canvas, link);
         } else if (screen != SCREEN_BLANK) {
-            service_screen(canvas, screen, link, match->phase);
+            diagnostic_screen(canvas, screen, link, match->phase);
         }
         esp_err_t error = present_stripe(y);
         if (error != ESP_OK) {

@@ -16,10 +16,10 @@ typedef enum {
 } screen_t;
 
 typedef struct {
-    char ip[16], ap_name[20], ap_key[13];
+    char ip[16], ap_name[20], ap_key[13], ap_ip[16];
     int packet_age;
     gsi_source_t source;
-    bool usb;
+    bool usb, wifi_available, wifi_configured;
 } dashboard_link_t;
 
 esp_err_t dashboard_draw(screen_t screen, const dashboard_link_t *link, const match_t *match,

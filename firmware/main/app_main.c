@@ -163,9 +163,15 @@ void app_main(void)
         link.usb = transport_usb_connected();
 #endif
 #ifdef CONFIG_TRACKER_HAS_WIFI
-        transport_wifi_poll(now);
-        transport_wifi_address(link.ip);
-        transport_wifi_setup(link.ap_name, link.ap_key);
+        link.wifi_available = wifi_error == ESP_OK;
+        link.wifi_configured = settings.ssid[0] != '\0';
+        if (link.wifi_available) {
+            transport_wifi_poll(now);
+            transport_wifi_address(link.ip);
+            if (transport_wifi_setup(link.ap_name, link.ap_key)) {
+                transport_wifi_setup_address(link.ap_ip);
+            }
+        }
 #endif
         device_activity_t activity = device_activity_get();
         link.source = activity.source;
