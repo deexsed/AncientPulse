@@ -27,7 +27,7 @@ bool stackableConsumable(const QString &name)
 QMap<QString, int> inventory(const QJsonObject &items, bool countConsumableUnits = false)
 {
     QMap<QString, int> counts;
-    static const QRegularExpression slot("^(slot[0-8]|stash[0-5]|teleport0)$");
+    static const QRegularExpression slot("^(slot|stash|teleport)\\d+$");
     for (auto it = items.begin(); it != items.end(); ++it) {
         if (!slot.match(it.key()).hasMatch()) continue;
         const auto item = it.value().toObject();
@@ -47,7 +47,7 @@ QMap<QString, int> inventory(const QJsonObject &items, bool countConsumableUnits
 QStringList observedSlots(const QJsonObject &items)
 {
     QStringList observed;
-    static const QRegularExpression key("^(slot[0-8]|stash[0-5]|neutral0|teleport0)$");
+    static const QRegularExpression key("^(slot|stash|neutral|teleport)\\d+$");
     for (auto it = items.begin(); it != items.end(); ++it) {
         if (key.match(it.key()).hasMatch() && it.value().toObject().value("name").isString()) {
             observed.append(it.key());
@@ -62,13 +62,16 @@ void observePrice(QMap<QString, int> &prices, const QJsonObject &before, const Q
     const auto oldPlayer = before.value("player").toObject(), player = after.value("player").toObject();
     const int oldGold = oldPlayer.value("gold").toInt(-1), gold = player.value("gold").toInt(-1);
     const auto oldHero = before.value("hero").toObject(), hero = after.value("hero").toObject();
+    const bool deathStateKnown = (player.value("deaths").toInt(-1) >= 0 && oldPlayer.value("deaths").toInt(-1) >= 0) ||
+        (hero.value("alive").isBool() && oldHero.value("alive").isBool());
     if (gold < 0 || oldGold <= gold || player.value("deaths") != oldPlayer.value("deaths") ||
-        hero.value("alive") != oldHero.value("alive") ||
+        !deathStateKnown || hero.value("alive") != oldHero.value("alive") ||
+        hero.value("name") != oldHero.value("name") ||
         hero.value("buyback_cooldown").toDouble(-1) > oldHero.value("buyback_cooldown").toDouble(-1)) return;
 
     const auto previousItems = before.value("items").toObject(), currentItems = after.value("items").toObject();
-    const auto slots = observedSlots(previousItems);
-    if (slots.isEmpty() || slots != observedSlots(currentItems)) return;
+    const auto previousSlots = observedSlots(previousItems);
+    if (previousSlots.isEmpty() || previousSlots != observedSlots(currentItems)) return;
     const auto previous = inventory(previousItems, true), current = inventory(currentItems, true);
     QString acquired;
     int units = 0;
