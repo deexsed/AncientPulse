@@ -9,6 +9,8 @@
 /firmware/sdkconfig.old
 /firmware/build/
 /desktop/build/
+/desktop/.qtcreator/
+/desktop/CMakeLists.txt.user*
 
 # Device credentials and machine-specific configuration
 /config/*.local.json
