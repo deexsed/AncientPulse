@@ -1,0 +1,16 @@
+# ESP-IDF build output and downloaded dependencies
+/build/
+/managed_components/
+/temp/
+/sdkconfig
+/sdkconfig.old
+
+# Device credentials and machine-specific configuration
+/config/*.local.json
+/.env
+/.env.*
+/.vscode/
+
+# Python
+__pycache__/
+*.py[cod]

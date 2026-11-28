@@ -1,0 +1,50 @@
+{
+  "auth": {"token": "GSIstatExampleToken"},
+  "map": {
+    "game_state": "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS",
+    "clock_time": 1275,
+    "radiant_score": 18,
+    "dire_score": 14,
+    "paused": false
+  },
+  "player": {
+    "activity": "playing",
+    "team_name": "radiant",
+    "kills": 7,
+    "deaths": 2,
+    "assists": 5,
+    "last_hits": 148,
+    "denies": 13,
+    "gold": 1830,
+    "net_worth": 11640,
+    "gpm": 565,
+    "xpm": 649
+  },
+  "hero": {
+    "name": "npc_dota_hero_axe",
+    "level": 15,
+    "alive": true,
+    "health": 1612,
+    "max_health": 2180,
+    "mana": 486,
+    "max_mana": 740,
+    "buyback_cost": 1000,
+    "buyback_cooldown": 0
+  },
+  "abilities": {
+    "ability0": {"name": "axe_berserkers_call", "level": 4, "can_cast": false, "cooldown": 5.2},
+    "ability1": {"name": "axe_battle_hunger", "level": 3, "can_cast": true, "cooldown": 0},
+    "ability2": {"name": "axe_counter_helix", "level": 4, "passive": true},
+    "ability3": {"name": "axe_culling_blade", "level": 2, "ultimate": true, "cooldown": 71},
+    "ability4": {"name": "special_bonus_strength_10", "level": 1}
+  },
+  "items": {
+    "slot0": {"name": "item_blink", "can_cast": true, "cooldown": 0},
+    "slot1": {"name": "item_blade_mail", "can_cast": false, "cooldown": 14},
+    "slot2": {"name": "item_phase_boots", "can_cast": true, "cooldown": 0},
+    "slot3": {"name": "item_smoke_of_deceit", "can_cast": true, "item_charges": 2},
+    "slot4": {"name": "empty"},
+    "neutral0": {"name": "item_mana_draught", "cooldown": 0, "can_cast": true}
+  },
+  "previously": {"player": {"gold": 1750}}
+}

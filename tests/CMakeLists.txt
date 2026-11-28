@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.22)
+project(gsi_tests C)
+enable_testing()
+
+set(CJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/espressif__cjson/cJSON")
+add_executable(gsi_tests test_gsi.c ../main/gsi.c "${CJSON_DIR}/cJSON.c")
+target_include_directories(gsi_tests PRIVATE ../main "${CJSON_DIR}")
+target_compile_features(gsi_tests PRIVATE c_std_17)
+if(NOT MSVC)
+    target_link_libraries(gsi_tests PRIVATE m)
+endif()
+add_test(NAME gsi_parser COMMAND gsi_tests "${CMAKE_CURRENT_SOURCE_DIR}/match.json")
