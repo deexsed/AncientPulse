@@ -49,25 +49,25 @@ bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
 {
     *changed = false;
     if (path.isEmpty()) {
-        *error = QObject::tr("Установка Dota 2 в Steam не найдена.");
+        *error = QObject::tr("Could not find the Dota 2 Steam installation.");
         return false;
     }
     if (!QRegularExpression("^[A-Za-z0-9]{16,64}$").match(QString::fromLatin1(key)).hasMatch()) {
-        *error = QObject::tr("Нужен токен ESP32.");
+        *error = QObject::tr("ESP32 pairing is required.");
         return false;
     }
     const auto original = read(path);
     QString text = QString::fromUtf8(original.isEmpty() ?
         read(":/config/gamestate_integration_gsistat_tracker.cfg") : original);
     if (!uriRe.match(text).hasMatch()) {
-        *error = QObject::tr("В шаблоне GSI отсутствует адрес назначения.");
+        *error = QObject::tr("The GSI template is missing a destination URI.");
         return false;
     }
     text.replace(uriRe, QStringLiteral("\\1http://127.0.0.1:8080/gsi\\2"));
     text.replace("REPLACE_WITH_YOUR_GSI_TOKEN", QString::fromLatin1(key));
     const auto old = tokenRe.match(text);
     if (!old.hasMatch()) {
-        *error = QObject::tr("Формат установленного GSI-конфига отличается от шаблона.");
+        *error = QObject::tr("The installed GSI config has an unexpected format.");
         return false;
     }
     text.replace(old.capturedStart(1), old.capturedLength(1), QString::fromLatin1(key));
@@ -77,12 +77,12 @@ bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
         return true;
     }
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
-        *error = QObject::tr("Не удалось создать папку GSI.");
+        *error = QObject::tr("Could not create the GSI folder.");
         return false;
     }
     QSaveFile output(path);
     if (!output.open(QIODevice::WriteOnly) || output.write(next) != next.size() || !output.commit()) {
-        *error = QObject::tr("Не удалось обновить конфиг Dota 2: %1").arg(output.errorString());
+        *error = QObject::tr("Could not update the Dota 2 config: %1").arg(output.errorString());
         return false;
     }
     token = key;

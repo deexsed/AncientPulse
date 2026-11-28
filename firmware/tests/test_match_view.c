@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "icons.h"
 
 #define CHECK(condition) do { if (!(condition)) { \
@@ -59,8 +60,8 @@ static int test_notices_and_items(void)
     ++match.level;
     match.assists += 2;
     match_view_accept(&view, &match, 1500000);
-    CHECK(view.notices.active.notice.kind == NOTICE_LOW_HP && view.notices.active.notice.value == 24);
-    CHECK(match_view_signals(&view, 1590000).hp_glow == 255);
+    CHECK(view.notices.active.notice.kind == NOTICE_ITEM);
+    CHECK(match_view_signals(&view, 1590000).low_hp && match_view_signals(&view, 1590000).hp_glow == 255);
     match.health = 200;
     match_view_accept(&view, &match, 2400000);
     CHECK(view.notices.low_hp_at == 1500000);
@@ -81,7 +82,7 @@ static int test_notices_and_items(void)
     match_view_accept(&view, &match, 7300000);
     match.health = 243;
     match_view_accept(&view, &match, 7400000);
-    CHECK(view.notices.low_hp_at == 7400000 && view.notices.active.notice.kind == NOTICE_LOW_HP);
+    CHECK(view.notices.low_hp_at == 7400000 && view.notices.active.notice.kind == NOTICE_ASSIST);
 
     match.health = 500;
     match.kills += 3;
@@ -104,6 +105,112 @@ static int test_notices_and_items(void)
     match.match_id = 101;
     match_view_accept(&view, &match, 18000000);
     CHECK(view.item_clock[1] == GSI_UNKNOWN && view.notices.active.notice.kind == NOTICE_NONE);
+    return 0;
+}
+
+static int test_key_actions_and_priority(void)
+{
+    match_t match = {.phase = MATCH_LIVE, .alive = 1, .health = 500, .max_health = 1000};
+    match.abilities[0] = (action_t){.ultimate = true, .passive = true, .level = 1, .can_cast = 1};
+    match.abilities[1] = (action_t){.ultimate = true, .level = 0, .can_cast = 0};
+    match.items[0] = (action_t){.icon = icon_id("item_black_king_bar"), .cooldown = 71};
+    match.items[1] = (action_t){.icon = icon_id("item_swift_blink"), .can_cast = 0};
+    key_action_t keys[KEY_ACTION_COUNT];
+    match_key_actions(&match, keys);
+    CHECK(keys[KEY_ULT].state == KEY_UNLEARNED && keys[KEY_BLINK].state == KEY_BLOCKED);
+    CHECK(keys[KEY_BKB].state == KEY_COOLDOWN && keys[KEY_BKB].seconds == 71);
+    CHECK(keys[KEY_TP].state == KEY_UNKNOWN);
+    match.inventory_mask = UINT32_C(1) << GSI_TELEPORT_SLOT;
+    CHECK(match_teleport_state(&match).state == KEY_EMPTY);
+    match.teleport = (action_t){.name = "TP", .charges = 2, .can_cast = 1};
+    CHECK(match_teleport_state(&match).state == KEY_READY);
+    CHECK(match_feed_state(2999999) == MATCH_FEED_FRESH);
+    CHECK(match_feed_state(3000000) == MATCH_FEED_STALE);
+    CHECK(match_feed_state(7999999) == MATCH_FEED_STALE);
+    CHECK(match_feed_state(8000000) == MATCH_FEED_LOST);
+
+    match_view_t view;
+    match_view_init(&view);
+    match_view_accept(&view, &match, 1000000);
+    ++match.assists;
+    match_view_accept(&view, &match, 1200000);
+    match_view_tick(&view, 1200000);
+    CHECK(view.notices.active.notice.kind == NOTICE_ASSIST);
+    ++match.assists;
+    match.health = 200;
+    match_view_accept(&view, &match, 1400000);
+    CHECK(view.notices.active.notice.value == 2 && match_view_signals(&view, 1500000).low_hp);
+    ++match.deaths;
+    match.alive = 0;
+    match_view_accept(&view, &match, 1600000);
+    match_view_tick(&view, 1600000);
+    CHECK(view.notices.active.notice.kind == NOTICE_DEATH && !match_view_signals(&view, 1600000).low_hp);
+    return 0;
+}
+
+static int test_context_hints(void)
+{
+    match_view_t view;
+    match_view_init(&view);
+    match_t match = {
+        .phase = MATCH_LIVE, .match_id = 100, .gold = 1000,
+        .buyback_cost = 900, .buyback_cooldown = 5,
+        .teleport = {.name = "TP", .charges = 1},
+        .inventory_mask = UINT32_C(1) << GSI_TELEPORT_SLOT,
+    };
+    match_view_accept(&view, &match, 1000000);
+    match_signals_t signals = match_view_signals(&view, 1000000);
+    CHECK(!signals.buyback_ready_hint && !signals.teleport_empty_hint);
+
+    match.buyback_cooldown = 0;
+    match.teleport.charges = 0;
+    match.teleport.cooldown = 30;
+    match_view_accept(&view, &match, 2000000);
+    signals = match_view_signals(&view, 2000000);
+    CHECK(signals.buyback_ready_hint && signals.teleport_empty_hint);
+    match_view_accept(&view, &match, 4000000);
+    CHECK(match_view_signals(&view, 5999999).buyback_ready_hint);
+    signals = match_view_signals(&view, 6000000);
+    CHECK(!signals.buyback_ready_hint && !signals.teleport_empty_hint);
+
+    match.gold = 850;
+    match.teleport.charges = 1;
+    match_view_accept(&view, &match, 6000000);
+    match.gold = 920;
+    match.teleport = (action_t){0};
+    match_view_accept(&view, &match, 6500000);
+    signals = match_view_signals(&view, 6500000);
+    CHECK(signals.buyback_ready_hint && signals.teleport_empty_hint);
+
+    match.gold = GSI_UNKNOWN;
+    match.inventory_mask = 0;
+    match_view_accept(&view, &match, 7000000);
+    signals = match_view_signals(&view, 7000000);
+    CHECK(!signals.buyback_ready_hint && !signals.teleport_empty_hint);
+    match.gold = 950;
+    match.inventory_mask = UINT32_C(1) << GSI_TELEPORT_SLOT;
+    match_view_accept(&view, &match, 8000000);
+    signals = match_view_signals(&view, 8000000);
+    CHECK(!signals.buyback_ready_hint && !signals.teleport_empty_hint);
+
+    match.gold = 0;
+    match.teleport = (action_t){.name = "TP", .charges = 1};
+    match_view_accept(&view, &match, 9000000);
+    match.gold = 950;
+    match.teleport.charges = 0;
+    match_view_accept(&view, &match, 12000000);
+    signals = match_view_signals(&view, 12000000);
+    CHECK(!signals.buyback_ready_hint && !signals.teleport_empty_hint);
+
+    match.gold = 0;
+    match.teleport.charges = 1;
+    match_view_accept(&view, &match, 13000000);
+    match.gold = 950;
+    match.teleport.charges = 0;
+    match.paused = true;
+    match_view_accept(&view, &match, 14000000);
+    signals = match_view_signals(&view, 14000000);
+    CHECK(!signals.buyback_ready_hint && !signals.teleport_empty_hint);
     return 0;
 }
 
@@ -166,6 +273,9 @@ int main(void)
         .clock = GSI_UNKNOWN, .kills = GSI_UNKNOWN, .deaths = GSI_UNKNOWN,
         .assists = GSI_UNKNOWN, .gpm = GSI_UNKNOWN, .net_worth = GSI_UNKNOWN,
     };
+    strcpy(view.last.hero, "AXE");
+    view.last.hero_icon = icon_id("npc_dota_hero_axe");
+    CHECK(match_view_last_summary(&view) == NULL);
     match_view_accept(&view, &finished, 5000000);
     CHECK(view.last.team == TEAM_RADIANT && view.last.winner == TEAM_RADIANT);
     CHECK(view.last.clock == 190 && view.last.kills == 5 && view.last.net_worth == 10900);
@@ -174,12 +284,15 @@ int main(void)
     CHECK(match_view_summary_active(&view, 16999999));
     CHECK(!match_view_summary_active(&view, 17000000));
     CHECK(view.last.phase == MATCH_FINISHED && view.last.gpm == 275);
+    const match_t *last_summary = match_view_last_summary(&view);
+    CHECK(last_summary && strcmp(last_summary->hero, "AXE") == 0 && last_summary->hero_icon != 0);
 
     match.match_id = 101;
     match.clock = 1;
     match.last_hits = 0;
     match_view_accept(&view, &match, 18000000);
     CHECK(!match_view_summary_active(&view, 18000001));
+    CHECK(match_view_last_summary(&view) == NULL);
     CHECK(view.farm[3].gpm == GSI_UNKNOWN && view.farm[4].last_hits == GSI_UNKNOWN);
-    return test_notices_and_items();
+    return test_notices_and_items() || test_key_actions_and_priority() || test_context_hints();
 }

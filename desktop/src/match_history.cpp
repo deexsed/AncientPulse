@@ -16,7 +16,7 @@ QVariant stat(const QJsonObject &object, const QString &key)
 QMap<QString, int> inventory(const QJsonObject &items)
 {
     QMap<QString, int> counts;
-    const QRegularExpression key("^(slot|stash|neutral|teleport)\\d+$");
+    const QRegularExpression key("^(slot|stash|teleport)\\d+$");
     for (auto it = items.begin(); it != items.end(); ++it) {
         const QString name = it.value().toObject().value("name").toString();
         if (key.match(it.key()).hasMatch() && name.startsWith("item_") && name != "item_empty") {
@@ -37,6 +37,20 @@ QStringList observedSlots(const QJsonObject &items)
     }
     observed.sort();
     return observed;
+}
+
+QJsonObject trackedInventory(const QJsonObject &items)
+{
+    QJsonObject tracked;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        if (!it.key().startsWith("slot") || it.key().sliced(4).toInt() >= 6) continue;
+        const auto item = it.value().toObject();
+        const auto name = item.value("name").toString();
+        if (name == "item_black_king_bar" || name == "item_blink" || name.endsWith("_blink")) {
+            tracked.insert(name, item.value("cooldown"));
+        }
+    }
+    return tracked;
 }
 }
 
@@ -70,6 +84,9 @@ bool MatchHistory::isOpen() const { return database_.isOpen(); }
 
 void MatchHistory::event(const QString &matchId, int clock, const QString &kind, const QString &detail)
 {
+    live_.prepend({clock, kind, detail});
+    if (live_.size() > 24) live_.removeLast();
+    if (matchId.isEmpty() || !database_.isOpen()) return;
     QSqlQuery query(database_);
     query.prepare("INSERT INTO events(match_id,clock,kind,detail) VALUES(?,?,?,?)");
     query.addBindValue(matchId);
@@ -81,25 +98,45 @@ void MatchHistory::event(const QString &matchId, int clock, const QString &kind,
 
 void MatchHistory::accept(const QJsonObject &packet, qint64 now)
 {
-    if (!database_.isOpen()) return;
     const auto map = packet.value("map").toObject();
     const auto idNode = map.value("matchid");
-    const QString id = idNode.isString() ? idNode.toString() : QString::number(idNode.toInteger());
+    QString id = idNode.isString() ? idNode.toString() : QString::number(idNode.toInteger());
+    if (!QRegularExpression("^[1-9][0-9]{0,19}$").match(id).hasMatch()) id.clear();
     const auto player = packet.value("player").toObject();
     const auto hero = packet.value("hero").toObject();
     const auto phase = map.value("game_state").toString();
     const bool playing = phase.endsWith("GAME_IN_PROGRESS") || phase.endsWith("PRE_GAME");
     const bool finished = phase.endsWith("POST_GAME") || phase.endsWith("_LAST");
-    if (!QRegularExpression("^[1-9][0-9]{0,19}$").match(id).hasMatch() ||
-        player.value("activity").toString() == "spectating" || (!playing && !finished)) {
+    if (player.value("activity").toString() == "spectating" || (!playing && !finished) ||
+        player.value("team2").isObject() || player.value("team3").isObject()) {
         lastPacket_ = 0;
+        matchOpen_ = false;
         return;
     }
-    const bool newMatch = id != lastId_;
     const auto previousHero = previous_.value("hero").toObject();
     const int clock = map.value("clock_time").toInt(-86401);
+    const int oldClock = previous_.value("map").toObject().value("clock_time").toInt(-86401);
+    const bool demoChanged = id.isEmpty() && ((oldClock >= 0 && clock >= -86400 && clock < oldClock - 30) ||
+        (!hero.value("name").toString().isEmpty() && !previousHero.value("name").toString().isEmpty() &&
+            hero.value("name") != previousHero.value("name")));
+    const bool newMatch = !matchOpen_ || id != lastId_ || demoChanged || (previousFinished_ && playing);
+    if (newMatch) {
+        ++generation_;
+        live_.clear();
+        itemsSeen_.clear();
+        lowHealth_ = false;
+    }
     const bool continuous = !newMatch && lastPacket_ && now - lastPacket_ < 8000 && !previousFinished_;
+    const double maxHealth = hero.value("max_health").toDouble();
+    const double hp = maxHealth > 0 ? 100 * hero.value("health").toDouble(-1) / maxHealth : -1;
+    const double oldMaxHealth = previousHero.value("max_health").toDouble();
+    const double oldHp = oldMaxHealth > 0 ? 100 * previousHero.value("health").toDouble(-1) / oldMaxHealth : -1;
+    if (hp > healthThreshold_ + 10 || hp <= 0 || !continuous) lowHealth_ = false;
     if (continuous && clock >= -86400) {
+        if (!lowHealth_ && hp > 0 && hp <= healthThreshold_ && oldHp > healthThreshold_) {
+            lowHealth_ = true;
+            event(id, clock, "low_hp", QString::number(int(hp)) + "%");
+        }
         const auto oldPlayer = previous_.value("player").toObject();
         for (const auto &key : {QString("kills"), QString("deaths"), QString("assists")}) {
             const int oldValue = oldPlayer.value(key).toInt(-1);
@@ -110,19 +147,42 @@ void MatchHistory::accept(const QJsonObject &packet, qint64 now)
         }
         const int oldLevel = previousHero.value("level").toInt(-1), newLevel = hero.value("level").toInt(-1);
         if (oldLevel >= 0 && newLevel > oldLevel) event(id, clock, "level", QString::number(newLevel));
+        const auto oldAbilities = previous_.value("abilities").toObject();
+        const auto newAbilities = packet.value("abilities").toObject();
+        for (auto it = newAbilities.begin(); it != newAbilities.end(); ++it) {
+            const auto now = it.value().toObject();
+            const auto before = oldAbilities.value(it.key()).toObject();
+            if (now.value("ultimate").toBool() && now.value("name") == before.value("name") &&
+                before.value("cooldown").toDouble(-1) > 0 && now.value("cooldown").toDouble(-1) == 0) {
+                event(id, clock, "ultimate", now.value("name").toString());
+            }
+        }
         const auto oldItems = previous_.value("items").toObject();
         const auto newItems = packet.value("items").toObject();
+        const auto oldTracked = trackedInventory(oldItems), newTracked = trackedInventory(newItems);
+        for (auto it = newTracked.begin(); it != newTracked.end(); ++it) {
+            if (oldTracked.value(it.key()).toDouble(-1) > 0 && it.value().toDouble(-1) == 0) {
+                event(id, clock, "item_ready", it.key());
+            }
+        }
         const auto observed = observedSlots(oldItems);
         if (!observed.isEmpty() && observed == observedSlots(newItems)) {
             const auto before = inventory(oldItems), after = inventory(newItems);
             for (auto it = after.begin(); it != after.end(); ++it) {
                 const int delta = it.value() - before.value(it.key());
-                if (delta > 0) event(id, clock, "item", it.key() +
-                    (delta == 1 ? QString() : " ×" + QString::number(delta)));
+                if (delta > 0) {
+                    if (!itemsSeen_.contains(it.key())) itemsSeen_.insert(it.key(), clock);
+                    event(id, clock, "item", it.key() + (delta == 1 ? QString() : " ×" + QString::number(delta)));
+                }
+            }
+            for (auto it = itemsSeen_.begin(); it != itemsSeen_.end();) {
+                if (!after.contains(it.key())) it = itemsSeen_.erase(it);
+                else ++it;
             }
         }
     }
-    if (newMatch || now - lastWrite_ >= 5000 || (finished && !previousFinished_)) {
+    if (database_.isOpen() && !id.isEmpty() &&
+        (newMatch || now - lastWrite_ >= 5000 || (finished && !previousFinished_))) {
         QString result;
         if (finished) {
             QString team = player.value("team_name").toString();
@@ -151,11 +211,16 @@ void MatchHistory::accept(const QJsonObject &packet, qint64 now)
         if (query.exec()) lastWrite_ = now;
     }
     if (finished && (!previousFinished_ || newMatch)) {
-        QSqlQuery terminal(database_);
-        terminal.prepare("SELECT 1 FROM events WHERE match_id=? AND kind='finish' LIMIT 1");
-        terminal.addBindValue(id);
-        if (terminal.exec() && !terminal.next()) event(id, clock, "finish", "");
+        if (id.isEmpty() || !database_.isOpen()) {
+            event(id, clock, "finish", "");
+        } else {
+            QSqlQuery terminal(database_);
+            terminal.prepare("SELECT 1 FROM events WHERE match_id=? AND kind='finish' LIMIT 1");
+            terminal.addBindValue(id);
+            if (terminal.exec() && !terminal.next()) event(id, clock, "finish", "");
+        }
     }
+    matchOpen_ = true;
     lastId_ = id;
     previous_ = packet;
     lastPacket_ = now;

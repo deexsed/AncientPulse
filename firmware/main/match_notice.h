@@ -13,9 +13,14 @@ typedef enum {
 } notice_kind_t;
 
 typedef struct {
+    uint32_t icon;
+    int clock;
+} notice_item_t;
+
+typedef struct {
     notice_kind_t kind;
     int value;
-    char item[9];
+    notice_item_t items[2];
 } match_notice_t;
 
 typedef struct {

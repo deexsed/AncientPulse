@@ -1,12 +1,17 @@
 #include "tracker_session.h"
 
 #include <QCoreApplication>
+#include <QClipboard>
 #include <QDir>
+#include <QGuiApplication>
 #include <QLocale>
 #include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
 #include <QUrl>
 #include <QtMath>
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -36,30 +41,114 @@ QString timeText(int clock)
 QString seconds(const QJsonObject &object, const QString &key)
 {
     const double n = object.value(key).toDouble(-1);
-    return n >= 0 && n <= 86400 ? QString::number(qCeil(n)) + QStringLiteral(" с") : QStringLiteral("—");
+    return n >= 0 && n <= 86400 ? QString::number(qCeil(n)) + QStringLiteral("s") : QStringLiteral("—");
 }
 
-QVariantList rows(const QJsonObject &values, bool abilities)
+QVariantList rows(const QJsonObject &values, bool abilities, const MatchHistory &history)
 {
     QVariantList result;
-    for (auto it = values.begin(); it != values.end(); ++it) {
-        const auto value = it.value().toObject();
+    const auto order = [](const QString &key) {
+        static const QRegularExpression pattern("^(ability|slot|neutral|teleport|stash)([0-9]{1,2})$");
+        const auto match = pattern.match(key);
+        if (!match.hasMatch()) return 500;
+        const QStringList groups{"ability", "slot", "neutral", "teleport", "stash"};
+        return 100 * int(groups.indexOf(match.captured(1))) + match.captured(2).toInt();
+    };
+    auto positions = values.keys();
+    std::stable_sort(positions.begin(), positions.end(), [&](const QString &a, const QString &b) { return order(a) < order(b); });
+    for (const auto &position : positions) {
+        const auto value = values.value(position).toObject();
         const auto name = value.value("name").toString();
-        if (name.isEmpty() || name == "empty" || name == "item_empty") continue;
+        if (name.isEmpty() || name == "empty" || name == "item_empty" || (abilities && name.startsWith("special_bonus_"))) continue;
         QString section;
         if (!abilities) {
-            if (it.key().startsWith("stash")) section = QObject::tr("Тайник");
-            else if (it.key().startsWith("neutral")) section = QObject::tr("Нейтральный");
-            else if (it.key().startsWith("teleport")) section = QObject::tr("Телепорт");
-            else if (it.key().startsWith("slot")) {
-                section = it.key().sliced(4).toInt() >= 6 ? QObject::tr("Рюкзак") : QObject::tr("Инвентарь");
+            if (position.startsWith("stash")) section = QObject::tr("Stash");
+            else if (position.startsWith("neutral")) section = QObject::tr("Neutral");
+            else if (position.startsWith("teleport")) section = QObject::tr("Teleport");
+            else if (position.startsWith("slot")) {
+                section = position.sliced(4).toInt() >= 6 ? QObject::tr("Backpack") : QObject::tr("Inventory");
             }
         }
-        const QString details = abilities ? QObject::tr("Ур. %1").arg(number(value, "level")) :
-            value.value("item_charges").isDouble() ? QObject::tr("%1 · заряды %2").arg(section, number(value, "item_charges")) : section;
-        result.append(QVariantMap{{"name", words(name)}, {"details", details}, {"cooldown", seconds(value, "cooldown")}});
+        const QString details = abilities ? QObject::tr("Level %1").arg(number(value, "level")) :
+            value.value("item_charges").isDouble() ? QObject::tr("%1 · %2 charges").arg(section, number(value, "item_charges")) : section;
+        const auto cd = value.value("cooldown");
+        const int seen = !abilities && name.startsWith("item_") && !position.startsWith("neutral")
+            ? history.firstObserved(name.sliced(5)) : -86401;
+        const int level = value.value("level").toInt(-1);
+        const bool passive = value.value("passive").toBool(), ultimate = value.value("ultimate").toBool();
+        const QString compactName = abilities && !name.startsWith("special_bonus_")
+            ? words(name.sliced(name.indexOf('_') + 1)) : words(name);
+        result.append(QVariantMap{{"name", compactName}, {"key", name}, {"details", details}, {"position", position},
+            {"cooldown", cd.toDouble() > 0 ? seconds(value, "cooldown") : QString()},
+            {"ready", !passive && value.value("can_cast").toBool() && cd.toDouble() <= 0},
+            {"muted", cd.toDouble() > 0 || (abilities && level == 0)}, {"ultimate", ultimate},
+            {"neutral", position.startsWith("neutral")}, {"level", qBound(-1, level, 9)},
+            {"seen", seen == -86401 ? QString() : timeText(seen)}});
     }
     return result;
+}
+
+QVariantList eventRows(const QList<MatchHistory::Event> &events)
+{
+    const QMap<QString, QString> labels{{"kills", QObject::tr("Kill")}, {"deaths", QObject::tr("Death")},
+        {"assists", QObject::tr("Assist")}, {"level", QObject::tr("Level up")},
+        {"item", QObject::tr("Item acquired")}, {"ultimate", QObject::tr("Ultimate ready")},
+        {"item_ready", QObject::tr("Item ready")}, {"low_hp", QObject::tr("Low health")},
+        {"finish", QObject::tr("Match ended")}};
+    QVariantList result;
+    for (const auto &event : events) {
+        const bool named = event.kind == "item" || event.kind == "ultimate" || event.kind == "item_ready";
+        result.append(QVariantMap{{"time", timeText(event.clock)}, {"kind", event.kind},
+            {"label", labels.value(event.kind, event.kind)}, {"detail", named ? words(event.detail) : event.detail}});
+    }
+    return result;
+}
+
+QVariantList cooldowns(const QJsonObject &snapshot)
+{
+    QVariantList board;
+    const auto add = [&board](const QString &title, const QJsonObject &entry, bool requiresLevel) {
+        if (entry.isEmpty()) return;
+        const auto key = entry.value("name").toString();
+        if (key.isEmpty()) return;
+        const auto cooldown = entry.value("cooldown").toDouble(-1);
+        const bool learned = !requiresLevel || entry.value("level").toInt() > 0;
+        QString state;
+        if (!learned) state = QObject::tr("Unlearned");
+        else if (cooldown > 0) state = seconds(entry, "cooldown");
+        else if (entry.value("can_cast").isBool() && !entry.value("can_cast").toBool()) state = QObject::tr("Unavailable");
+        else if (cooldown == 0) state = QObject::tr("Ready");
+        else state = QStringLiteral("—");
+        board.append(QVariantMap{{"title", title}, {"key", key}, {"state", state},
+            {"ready", learned && cooldown == 0 && entry.value("can_cast").toBool(true)}, {"running", cooldown > 0}});
+    };
+    const auto abilities = snapshot.value("abilities").toObject();
+    for (auto it = abilities.begin(); it != abilities.end(); ++it) {
+        const auto ability = it.value().toObject();
+        if (ability.value("ultimate").toBool() && !ability.value("passive").toBool()) {
+            add(QObject::tr("Ultimate"), ability, true);
+            break;
+        }
+    }
+    const auto items = snapshot.value("items").toObject();
+    QJsonObject blink, bkb;
+    for (int i = 0; i < 6; ++i) {
+        const auto item = items.value("slot" + QString::number(i)).toObject();
+        const auto name = item.value("name").toString();
+        if (name == "item_black_king_bar") bkb = item;
+        else if (name == "item_blink" || name.endsWith("_blink")) blink = item;
+    }
+    add("BKB", bkb, false);
+    add(QObject::tr("Blink"), blink, false);
+    add(QObject::tr("Town Portal"), items.value("teleport0").toObject(), false);
+    return board;
+}
+
+QByteArray csvCell(QString value)
+{
+    if (!value.isEmpty() && QStringLiteral("=+-@\t\r\n").contains(value.front())) value.prepend('\'');
+    value.replace('"', "\"\"");
+    return '"' + value.toUtf8() + '"';
 }
 
 QSettings startRegistry()
@@ -78,12 +167,13 @@ TrackerSession::TrackerSession(const QString &directory)
     connect(&device_, &DeviceLink::changed, this, &TrackerSession::refreshStatus);
     connect(&device_, &DeviceLink::settingsLoaded, this, [this](const QJsonObject &settings) {
         if (settings.isEmpty()) {
-            setOperation(false, tr("ESP32 вернула пустые настройки"));
+            setOperation(false, tr("ESP32 returned empty settings"));
             return;
         }
         preferences_ = settings.toVariantMap();
+        history_.setHealthThreshold(settings.value("hp").toInt(25));
         emit preferencesChanged();
-        setOperation(true, tr("Настройки считаны с ESP32"));
+        setOperation(true, tr("Settings loaded from ESP32"));
     });
     connect(&device_, &DeviceLink::operationFinished, this, [this](bool ok, const QString &message) {
         const auto provisioned = std::exchange(recoveryToken_, {});
@@ -97,7 +187,7 @@ TrackerSession::TrackerSession(const QString &directory)
     });
     connect(&ingress_, &GsiServer::snapshotReceived, this, &TrackerSession::acceptSnapshot);
     if (!steam_.token.isEmpty() && listening_) installConfig(steam_.token);
-    else configStatus_ = steam_.path.isEmpty() ? tr("Dota 2 не найдена в Steam") : tr("Подключите ESP32 по USB для привязки");
+    else configStatus_ = steam_.path.isEmpty() ? tr("Dota 2 was not found in Steam") : tr("Connect your ESP32 over USB to pair it");
     refreshStatus();
     refreshHistory();
 }
@@ -110,7 +200,7 @@ void TrackerSession::installConfig(const QByteArray &token)
     bool changed = false;
     QString error;
     if (steam_.install(token, &changed, &error)) {
-        configStatus_ = changed ? tr("GSI настроен. Перезапустите Dota 2, если она открыта.") : tr("Конфиг GSI установлен");
+        configStatus_ = changed ? tr("GSI configured. Restart Dota 2 if it is running.") : tr("GSI config installed");
     } else configStatus_ = error;
     refreshStatus();
 }
@@ -119,15 +209,18 @@ void TrackerSession::refreshStatus()
 {
     const qint64 gsiAge = lastPacket_ < 0 ? -1 : (clock_.elapsed() - lastPacket_) / 1000;
     const auto delivered = device_.lastDeliveredAge();
+    if (gsiAge >= 8 && !match_.isEmpty()) {
+        match_.clear();
+        updateMatchExtras({}, false);
+        emit matchChanged();
+    }
     const QVariantMap next{{"connection", device_.status()}, {"address", device_.address()},
         {"gsiAge", gsiAge}, {"deliveredAge", delivered}, {"channel", device_.lastChannel()},
+        {"selectedChannel", device_.selectedChannel()}, {"gameLive", !match_.isEmpty()},
+        {"receivedCount", receivedCount_}, {"deliveredCount", device_.deliveredCount()},
         {"listening", listening_}, {"config", configStatus_}, {"operation", operation_},
         {"operationOk", operationOk_}, {"progress", progress_}, {"database", history_.isOpen()},
         {"autostart", autostart_}};
-    if (gsiAge >= 8 && !match_.isEmpty()) {
-        match_.clear();
-        emit matchChanged();
-    }
     if (next != status_) {
         status_ = next;
         emit statusChanged();
@@ -137,9 +230,10 @@ void TrackerSession::refreshStatus()
 void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArray &packet)
 {
     lastPacket_ = clock_.elapsed();
+    ++receivedCount_;
     device_.submit(packet);
     history_.accept(snapshot, lastPacket_ + 1);
-    configStatus_ = tr("Конфиг GSI активен");
+    configStatus_ = tr("GSI config active");
     const auto map = snapshot.value("map").toObject();
     const auto player = snapshot.value("player").toObject();
     const auto hero = snapshot.value("hero").toObject();
@@ -150,22 +244,83 @@ void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArra
     if (play && player.value("activity").toString() != "spectating" && !hero.value("name").toString().isEmpty()) {
         const auto kda = QStringLiteral("%1 / %2 / %3").arg(number(player, "kills"), number(player, "deaths"), number(player, "assists"));
         const auto buyback = hero.value("buyback_cooldown").toInt(-1);
-        next = {{"hero", words(hero.value("name").toString())}, {"level", number(hero, "level")},
+        const auto fraction = [&hero](const char *key, const char *maximum) {
+            const int top = hero.value(maximum).toInt();
+            return top > 0 ? qBound(0.0, hero.value(key).toDouble() / top, 1.0) : 0.0;
+        };
+        const auto cost = hero.value("buyback_cost"), gold = player.value("gold");
+        QString buybackBalance;
+        if (cost.isDouble() && gold.isDouble()) {
+            const qint64 balance = qint64(gold.toInt()) - cost.toInt();
+            buybackBalance = balance < 0 ? tr("%1 gold short").arg(QLocale().toString(-balance)) :
+                tr("%1 gold to spare").arg(QLocale().toString(balance));
+        }
+        const auto phaseText = phase.endsWith("POST_GAME") ? tr("Match ended") : map.value("paused").toBool() ? tr("Paused") :
+            phase.endsWith("PRE_GAME") ? tr("Preparing") : tr("In progress");
+        next = {{"hero", words(hero.value("name").toString())}, {"heroKey", hero.value("name").toString()},
+            {"level", number(hero, "level")}, {"phase", phaseText},
             {"time", timeText(map.value("clock_time").toInt(-86401))}, {"paused", map.value("paused").toBool()},
             {"score", number(map, "radiant_score") + " : " + number(map, "dire_score")},
             {"hp", number(hero, "health") + " / " + number(hero, "max_health")},
+            {"hpRatio", fraction("health", "max_health")}, {"mpRatio", fraction("mana", "max_mana")},
             {"mp", number(hero, "mana") + " / " + number(hero, "max_mana")}, {"kda", kda},
+            {"hits", number(player, "last_hits") + " / " + number(player, "denies")},
             {"gold", number(player, "gold")}, {"net", number(player, "net_worth")},
             {"gpm", number(player, "gpm")}, {"xpm", number(player, "xpm")},
             {"buyback", number(hero, "buyback_cost")}, {"buybackCd", buyback < 0 ? "—" : timeText(buyback)},
-            {"abilities", rows(snapshot.value("abilities").toObject(), true)},
-            {"items", rows(snapshot.value("items").toObject(), false)}};
+            {"buybackBalance", buybackBalance}, {"dead", hero.value("alive").isBool() && !hero.value("alive").toBool()},
+            {"respawn", timeText(hero.value("respawn_seconds").toInt(-86401))}, {"cooldowns", cooldowns(snapshot)}};
     }
+    updateMatchExtras(snapshot, !next.isEmpty());
     if (next != match_) {
         match_ = next;
         emit matchChanged();
     }
     refreshStatus();
+}
+
+void TrackerSession::updateMatchExtras(const QJsonObject &snapshot, bool playing)
+{
+    abilities_.apply(playing ? rows(snapshot.value("abilities").toObject(), true, history_) : QVariantList());
+    items_.apply(playing ? rows(snapshot.value("items").toObject(), false, history_) : QVariantList());
+    const auto events = playing ? eventRows(history_.liveEvents()) : QVariantList();
+    if (events != liveEvents_) {
+        liveEvents_ = events;
+        emit liveEventsChanged();
+    }
+    const auto chart = playing ? economyTrend(snapshot.value("map").toObject(), snapshot.value("player").toObject()) : QVariantList();
+    if (chart != trend_) {
+        trend_ = chart;
+        emit trendChanged();
+    }
+}
+
+QVariantList TrackerSession::economyTrend(const QJsonObject &map, const QJsonObject &player)
+{
+    if (trendGeneration_ != history_.generation()) {
+        minutes_.clear();
+        trendGeneration_ = history_.generation();
+    }
+    const int clock = map.value("clock_time").toInt(-1);
+    if (clock < 0 || clock > 86400) return {};
+    const int minute = clock / 60, hits = player.value("last_hits").toInt(-1);
+    auto &current = minutes_[minute];
+    if (current.firstHits < 0 && hits >= 0) {
+        current.firstHits = hits;
+        if (minutes_.contains(minute - 1) && minutes_.value(minute - 1).lastHits >= 0) {
+            current.firstHits = minutes_.value(minute - 1).lastHits;
+        }
+    }
+    if (hits >= 0) current.lastHits = hits;
+    if (player.value("gpm").isDouble()) current.gpm = player.value("gpm").toInt();
+    while (!minutes_.isEmpty() && minutes_.firstKey() < minute - 4) minutes_.erase(minutes_.begin());
+    QVariantList result;
+    for (int at = qMax(0, minute - 4); at <= minute; ++at) {
+        const auto point = minutes_.value(at);
+        const int diff = point.firstHits < 0 || point.lastHits < point.firstHits ? -1 : point.lastHits - point.firstHits;
+        result.append(QVariantMap{{"minute", at}, {"hits", diff}, {"gpm", point.gpm}});
+    }
+    return result;
 }
 
 void TrackerSession::setOperation(bool ok, const QString &message)
@@ -177,7 +332,7 @@ void TrackerSession::setOperation(bool ok, const QString &message)
 
 void TrackerSession::loadPreferences(const QString &recoveryKey)
 {
-    setOperation(true, tr("Чтение настроек…"));
+    setOperation(true, tr("Reading settings…"));
     device_.settings({}, recoveryKey.trimmed().toLatin1());
 }
 
@@ -195,14 +350,14 @@ void TrackerSession::savePreferences(const QVariantMap &changes, const QString &
         }
         json.insert("token", QString::fromLatin1(recoveryToken_));
     }
-    setOperation(true, tr("Сохранение настроек…"));
+    setOperation(true, tr("Saving settings…"));
     device_.settings(json, key);
 }
 
 void TrackerSession::uploadFirmware(const QUrl &file)
 {
     if (!file.isLocalFile()) return;
-    setOperation(true, tr("Отправка прошивки…"));
+    setOperation(true, tr("Uploading firmware…"));
     device_.uploadFirmware(file.toLocalFile());
 }
 
@@ -210,9 +365,10 @@ void TrackerSession::refreshHistory()
 {
     QVariantList next;
     for (const auto &match : history_.matches()) {
-        const QString result = match.result == "win" ? tr("Победа") : match.result == "loss" ? tr("Поражение") :
-            match.result == "finished" ? tr("Завершён") : tr("Без результата");
-        next.append(QVariantMap{{"id", match.id}, {"hero", words(match.hero)}, {"result", result},
+        const QString result = match.result == "win" ? tr("Won") : match.result == "loss" ? tr("Lost") :
+            match.result == "finished" ? tr("Finished") : tr("Result unavailable");
+        next.append(QVariantMap{{"id", match.id}, {"hero", words(match.hero)}, {"heroKey", match.hero},
+            {"result", result}, {"resultKey", match.result},
             {"duration", match.duration < 0 ? "—" : timeText(match.duration)}, {"kda", match.kda},
             {"gpm", match.gpm < 0 ? "—" : QLocale().toString(match.gpm)},
             {"net", match.net < 0 ? "—" : QLocale().toString(match.net)},
@@ -226,15 +382,60 @@ void TrackerSession::refreshHistory()
 
 QVariantList TrackerSession::timeline(const QString &matchId) const
 {
-    const QMap<QString, QString> labels{{"kills", tr("Убийство")}, {"deaths", tr("Смерть")},
-        {"assists", tr("Помощь")}, {"level", tr("Новый уровень")}, {"item", tr("Предмет появился в инвентаре")},
-        {"finish", tr("Матч завершён")}};
-    QVariantList result;
-    for (const auto &event : history_.events(matchId)) {
-        result.append(QVariantMap{{"time", timeText(event.clock)}, {"label", labels.value(event.kind, event.kind)},
-            {"detail", event.kind == "item" ? words(event.detail) : event.detail}});
+    return eventRows(history_.events(matchId));
+}
+
+void TrackerSession::exportMatch(const QString &matchId, const QUrl &file)
+{
+    if (!file.isLocalFile()) return;
+    const auto matches = history_.matches();
+    const auto match = std::find_if(matches.cbegin(), matches.cend(), [&](const auto &row) { return row.id == matchId; });
+    if (match == matches.cend()) {
+        setOperation(false, tr("This match is no longer in history"));
+        return;
     }
-    return result;
+    QSaveFile output(file.toLocalFile());
+    if (!output.open(QIODevice::WriteOnly)) {
+        setOperation(false, tr("Could not open CSV file"));
+        return;
+    }
+    const auto line = [&output](const QStringList &columns) {
+        QByteArray row;
+        for (const auto &column : columns) {
+            if (!row.isEmpty()) row += ',';
+            row += csvCell(column);
+        }
+        row += "\r\n";
+        return output.write(row) == row.size();
+    };
+    bool ok = output.write("\xef\xbb\xbf") == 3 &&
+        line({"Match ID", "Hero", "Result", "Duration", "K/D/A", "GPM", "Net worth"}) &&
+        line({match->id, words(match->hero), match->result, timeText(match->duration), match->kda,
+            QString::number(match->gpm), QString::number(match->net)}) &&
+        line({"Time", "Event", "Detail"});
+    for (const auto &event : timeline(matchId)) {
+        const auto data = event.toMap();
+        ok = ok && line({data.value("time").toString(), data.value("label").toString(), data.value("detail").toString()});
+    }
+    ok = ok && output.commit();
+    setOperation(ok, ok ? tr("Match exported to CSV") : tr("Could not save CSV"));
+}
+
+void TrackerSession::copyDiagnostics() const
+{
+    const auto number = [this](const QString &key) {
+        const auto age = status_.value(key).toLongLong();
+        return age < 0 ? tr("none") : tr("%1s ago").arg(age);
+    };
+    QGuiApplication::clipboard()->setText(QStringList{
+        "GSIstat Tracker",
+        tr("GSI 127.0.0.1:8080: %1").arg(listening_ ? tr("listening") : tr("port unavailable")),
+        tr("Dota 2 packet: %1").arg(number("gsiAge")),
+        tr("Packets received: %1").arg(receivedCount_),
+        device_.status(),
+        tr("ESP32 acknowledgement: %1").arg(number("deliveredAge")),
+        tr("Packets acknowledged: %1").arg(device_.deliveredCount()),
+        configStatus_}.join('\n'));
 }
 
 void TrackerSession::setAutostart(bool enabled)
@@ -245,5 +446,5 @@ void TrackerSession::setAutostart(bool enabled)
     registry.sync();
     autostart_ = registry.contains("GSIstatTracker");
     setOperation(registry.status() == QSettings::NoError,
-        registry.status() == QSettings::NoError ? tr("Автозапуск обновлён") : tr("Не удалось изменить автозапуск"));
+        registry.status() == QSettings::NoError ? tr("Startup preference saved") : tr("Could not change startup preference"));
 }

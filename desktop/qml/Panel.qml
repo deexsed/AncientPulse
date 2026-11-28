@@ -1,11 +1,11 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import GSIstat.Tracker
 
 Pane {
-    padding: 16
+    padding: 18
     background: Rectangle {
-        color: "#191f29"
-        border.color: "#2a3543"
-        radius: 12
+        color: Theme.surface
+        radius: 14
     }
 }

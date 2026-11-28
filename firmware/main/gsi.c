@@ -170,6 +170,19 @@ static action_t action(const cJSON *node, const char *name, bool item)
     return result;
 }
 
+static action_t read_item(const cJSON *items, const char *key)
+{
+    const cJSON *node = cJSON_GetObjectItemCaseSensitive(items, key);
+    const char *id = string(node, "name");
+    const char *name = without_prefix(id, "item_");
+    if (!*name || strcmp(name, "empty") == 0) {
+        return (action_t){0};
+    }
+    action_t result = action(node, name, true);
+    result.icon = icon_id(id);
+    return result;
+}
+
 static void read_actions(const cJSON *root, match_t *match, const char *hero_id)
 {
     const cJSON *abilities = cJSON_GetObjectItemCaseSensitive(root, "abilities");
@@ -183,7 +196,8 @@ static void read_actions(const cJSON *root, match_t *match, const char *hero_id)
         const cJSON *node = cJSON_GetObjectItemCaseSensitive(abilities, key);
         const char *name = string(node, "name");
         if (!*name || strcmp(name, "empty") == 0 || strcmp(name, "generic_hidden") == 0 ||
-            strcmp(name, "attribute_bonus") == 0 || strncmp(name, "special_bonus_", 14) == 0) {
+            strcmp(name, "attribute_bonus") == 0 || strcmp(name, "plus_high_five") == 0 ||
+            strncmp(name, "special_bonus_", 14) == 0) {
             continue;
         }
         action_t entry = action(node, without_prefix(name, hero_prefix), false);
@@ -202,19 +216,15 @@ static void read_actions(const cJSON *root, match_t *match, const char *hero_id)
     for (unsigned i = 0; i < GSI_ITEM_SLOTS; ++i) {
         char key[12];
         snprintf(key, sizeof(key), "slot%u", i);
-        const cJSON *node = cJSON_GetObjectItemCaseSensitive(items,
-            i == GSI_ITEM_SLOTS - 1 ? "neutral0" : key);
-        const char *name = without_prefix(string(node, "name"), "item_");
-        if (*name && strcmp(name, "empty") != 0) {
-            match->items[i] = action(node, name, true);
-            match->items[i].icon = icon_id(string(node, "name"));
-        }
+        match->items[i] = read_item(items, i == GSI_ITEM_SLOTS - 1 ? "neutral0" : key);
     }
 
     static const char *const owned_slots[GSI_OWNED_SLOTS] = {
         "slot0", "slot1", "slot2", "slot3", "slot4", "slot5", "slot6", "slot7", "slot8",
-        "stash0", "stash1", "stash2", "stash3", "stash4", "stash5", "neutral0", "teleport0",
+        "stash0", "stash1", "stash2", "stash3", "stash4", "stash5", "neutral0",
+        [GSI_TELEPORT_SLOT] = "teleport0",
     };
+    match->teleport = read_item(items, owned_slots[GSI_TELEPORT_SLOT]);
     for (unsigned i = 0; i < GSI_OWNED_SLOTS; ++i) {
         const char *name = string(cJSON_GetObjectItemCaseSensitive(items, owned_slots[i]), "name");
         if (*name) {

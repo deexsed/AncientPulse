@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(GSIstatTrackerDesktop LANGUAGES CXX)
+project(GSIstatTrackerDesktop LANGUAGES C CXX)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network SerialPort Sql)
 qt_standard_project_setup(REQUIRES 6.5)
@@ -11,14 +11,31 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 qt_add_executable(GSIstatTracker WIN32
     src/main.cpp src/tracker_session.cpp src/gsi_server.cpp src/device_link.cpp
-    src/steam_config.cpp src/match_history.cpp
+    src/steam_config.cpp src/match_history.cpp src/atlas_images.cpp src/loadout_model.cpp
+    src/pixel_text.cpp src/pixel_text.h ../protocol/icon_atlas.c ../protocol/display_glyphs.c
 )
+if(WIN32)
+    target_sources(GSIstatTracker PRIVATE assets/tracker.rc)
+endif()
+target_include_directories(GSIstatTracker PRIVATE src ../protocol)
 target_link_libraries(GSIstatTracker PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickControls2
     Qt6::Network Qt6::SerialPort Qt6::Sql)
+set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(GSIstatTracker
     URI GSIstat.Tracker
     QML_FILES qml/Main.qml qml/MatchPage.qml qml/HistoryPage.qml qml/DevicePage.qml qml/Panel.qml
+              qml/Theme.qml qml/VitalBar.qml qml/LoadoutSlot.qml qml/EconomyChart.qml
+              qml/EventFeed.qml qml/HudText.qml
 )
+set_source_files_properties(assets/tracker.ico PROPERTIES QT_RESOURCE_ALIAS tracker.ico)
+set_source_files_properties(assets/app-icon.png PROPERTIES QT_RESOURCE_ALIAS app-icon.png)
+set_source_files_properties(assets/gsistat-controls.ttf PROPERTIES QT_RESOURCE_ALIAS gsistat-controls.ttf)
+set_source_files_properties(assets/hero-portraits.jpg PROPERTIES QT_RESOURCE_ALIAS hero-portraits.jpg)
+set_source_files_properties(assets/hero-portraits.json PROPERTIES QT_RESOURCE_ALIAS hero-portraits.json)
+set_source_files_properties(../firmware/main/dota_icons.bin PROPERTIES QT_RESOURCE_ALIAS dota_icons.bin)
+qt_add_resources(GSIstatTracker "artwork" PREFIX "/assets"
+    FILES assets/tracker.ico assets/app-icon.png assets/gsistat-controls.ttf
+          assets/hero-portraits.jpg assets/hero-portraits.json ../firmware/main/dota_icons.bin)
 qt_add_resources(GSIstatTracker "templates"
     PREFIX "/config"
     BASE "../config"
@@ -28,10 +45,22 @@ qt_add_resources(GSIstatTracker "templates"
 include(CTest)
 if(BUILD_TESTING)
     qt_add_executable(tracker_desktop_tests
-        tests/tracker_desktop_tests.cpp src/gsi_server.cpp src/match_history.cpp
+        tests/tracker_desktop_tests.cpp src/gsi_server.cpp src/match_history.cpp ../protocol/icon_atlas.c
     )
-    target_include_directories(tracker_desktop_tests PRIVATE src)
+    target_include_directories(tracker_desktop_tests PRIVATE src ../protocol)
     target_link_libraries(tracker_desktop_tests PRIVATE Qt6::Network Qt6::Sql)
     add_test(NAME tracker_desktop COMMAND tracker_desktop_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}/../protocol/fixtures/match.json")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../protocol/fixtures/match.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../firmware/main/dota_icons.bin")
+
+    qt_add_executable(pixel_text_tests
+        tests/pixel_text_tests.cpp src/pixel_text.cpp src/pixel_text.h ../protocol/display_glyphs.c)
+    target_include_directories(pixel_text_tests PRIVATE src ../protocol)
+    target_link_libraries(pixel_text_tests PRIVATE Qt6::Quick)
+    foreach(scale IN ITEMS 1 1.25 1.5 2)
+        add_test(NAME pixel_text_${scale} COMMAND pixel_text_tests ${scale}
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/gsistat-controls.ttf")
+        set_tests_properties(pixel_text_${scale} PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=${scale}")
+    endforeach()
 endif()

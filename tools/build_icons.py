@@ -84,6 +84,26 @@ def icon_hash(key):
     return value
 
 
+def desktop_portraits(cache):
+    paths = sorted((cache / "heroes").glob("*.png"))
+    if not paths:
+        return
+    tile, columns = (224, 126), 8
+    width, height = tile
+    sheet = Image.new("RGB", (width * columns, height * ((len(paths) + columns - 1) // columns)), BACKDROP)
+    indices = {}
+    for index, path in enumerate(paths):
+        x, y = (index % columns) * width, (index // columns) * height
+        with Image.open(path) as source:
+            square = ImageOps.fit(source.convert("RGBA"), tile, Image.Resampling.LANCZOS)
+            sheet.paste(square, (x, y), square.getchannel("A"))
+        indices["npc_dota_hero_" + path.stem] = [x, y, width, height]
+    output = ROOT / "desktop" / "assets"
+    output.mkdir(parents=True, exist_ok=True)
+    sheet.save(output / "hero-portraits.jpg", quality=89, optimize=True)
+    (output / "hero-portraits.json").write_text(json.dumps(indices, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=16)
@@ -145,6 +165,7 @@ def main():
     atlas += payload
     output = ROOT / "firmware" / "main" / "dota_icons.bin"
     output.write_bytes(atlas)
+    desktop_portraits(cache)
     (cache / "missing.json").write_text(json.dumps(missing, indent=2), encoding="utf-8")
     print(f"{counts}; {len(missing)} without CDN artwork; {len(atlas):,} bytes")
 

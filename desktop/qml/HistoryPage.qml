@@ -1,111 +1,194 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
+import GSIstat.Tracker
 
-RowLayout {
+ColumnLayout {
     id: page
     required property var session
     property string selected: ""
     property var events: []
-    spacing: 12
+    readonly property var filtered: session.matches.filter(row => {
+        const term = search.text.trim().toLowerCase()
+        const outcome = resultFilter.currentIndex
+        return (!term || row.hero.toLowerCase().includes(term) || row.id.includes(term)) &&
+               (outcome === 0 || row.resultKey === (outcome === 1 ? "win" : "loss"))
+    })
+    readonly property var selectedMatch: filtered.find(row => row.id === selected)
+    readonly property int wins: session.matches.filter(row => row.resultKey === "win").length
+    readonly property int losses: session.matches.filter(row => row.resultKey === "loss").length
+    spacing: 14
 
     function refresh() {
         session.refreshHistory()
-        const rows = session.matches
-        if (!rows.some(row => row.id === selected))
-            selected = rows.length ? rows[0].id : ""
-        events = selected ? session.timeline(selected) : []
+        updateEvents()
+    }
+    function updateEvents() {
+        const next = selected ? session.timeline(selected) : []
+        if (JSON.stringify(events) !== JSON.stringify(next))
+            events = next
     }
     onVisibleChanged: if (visible) refresh()
-    onSelectedChanged: events = selected ? session.timeline(selected) : []
+    onFilteredChanged: {
+        if (!filtered.some(row => row.id === selected))
+            selected = filtered.length ? filtered[0].id : ""
+    }
+    onSelectedChanged: updateEvents()
     Timer { interval: 2500; repeat: true; running: page.visible; onTriggered: page.refresh() }
+    FileDialog {
+        id: exportDialog
+        property string matchId
+        title: qsTr("Export match")
+        options: FileDialog.DontUseNativeDialog
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "csv"
+        nameFilters: [qsTr("CSV file (*.csv)")]
+        onAccepted: page.session.exportMatch(matchId, selectedFile)
+    }
 
     Panel {
+        Layout.fillWidth: true
+        padding: 15
+        RowLayout {
+            anchors.fill: parent
+            spacing: 17
+            HudText { text: qsTr("Match history"); Layout.fillWidth: true; pixelSize: 23 }
+            HudText { text: qsTr("%1 saved").arg(page.session.matches.length); color: Theme.muted }
+            HudText { text: qsTr("%1 wins").arg(page.wins); color: Theme.green }
+            HudText { text: qsTr("%1 losses").arg(page.losses); color: Theme.red }
+        }
+    }
+
+    RowLayout {
         Layout.fillHeight: true
         Layout.fillWidth: true
-        Layout.preferredWidth: 2
-        ColumnLayout {
-            anchors.fill: parent
-            Label { text: qsTr("Последние матчи"); font.pixelSize: 20; font.weight: Font.DemiBold }
-            Label {
-                visible: !page.session.matches.length
-                text: page.session.status.database ? qsTr("Матчи ещё не записаны") : qsTr("База истории недоступна")
-                color: "#a4b4c6"
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-            }
-            ListView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                spacing: 4
-                model: page.session.matches
-                ScrollBar.vertical: ScrollBar {}
-                delegate: ItemDelegate {
-                    id: matchRow
-                    required property var modelData
-                    width: ListView.view.width - 12
-                    highlighted: page.selected === modelData.id
-                    onClicked: page.selected = modelData.id
-                    Accessible.name: modelData.hero + " " + modelData.result
-                    contentItem: ColumnLayout {
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            text: matchRow.modelData.hero || qsTr("Матч %1").arg(matchRow.modelData.id)
-                            font.weight: Font.DemiBold
+        spacing: 14
+        Panel {
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            Layout.preferredWidth: 2
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: search
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Hero or match ID")
+                        Accessible.name: qsTr("Search matches")
+                        selectByMouse: true
+                    }
+                    ComboBox {
+                        id: resultFilter
+                        Layout.preferredWidth: 77
+                        Accessible.name: qsTr("Match result")
+                        model: [qsTr("All"), qsTr("Wins"), qsTr("Losses")]
+                    }
+                }
+                HudText {
+                    visible: !page.filtered.length
+                    text: !page.session.status.database ? qsTr("Match history database is unavailable")
+                        : page.session.matches.length ? qsTr("No matches found") : qsTr("Your recorded matches will appear here")
+                    color: Theme.muted
+                    Layout.fillWidth: true
+                    overflow: PixelText.Wrap
+                }
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 5
+                    model: page.filtered
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: ItemDelegate {
+                        id: row
+                        required property var modelData
+                        width: ListView.view.width - 8
+                        highlighted: page.selected === modelData.id
+                        onClicked: page.selected = modelData.id
+                        Accessible.name: modelData.hero + " " + modelData.result
+                        padding: 9
+                        background: Rectangle {
+                            radius: 8
+                            color: row.highlighted ? Theme.tile : row.hovered ? Theme.background : "transparent"
+                            border.color: row.visualFocus ? Theme.blue : "transparent"
                         }
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            text: matchRow.modelData.result + " · " + matchRow.modelData.duration + " · " + matchRow.modelData.kda
-                            color: "#a4b4c6"
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            text: matchRow.modelData.updated + " · GPM " + matchRow.modelData.gpm + " · " + qsTr("Состояние %1").arg(matchRow.modelData.net)
-                            color: "#a4b4c6"
-                            font.pixelSize: 12
+                        contentItem: RowLayout {
+                            spacing: 9
+                            Image {
+                                Layout.preferredWidth: 47
+                                Layout.preferredHeight: 40
+                                source: row.modelData.heroKey ? "image://atlas/" + encodeURIComponent(row.modelData.heroKey) : ""
+                                fillMode: Image.PreserveAspectFit
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 3
+                                HudText {
+                                    Layout.fillWidth: true
+                                    overflow: PixelText.Elide
+                                    text: row.modelData.hero || qsTr("Match %1").arg(row.modelData.id)
+                                }
+                                HudText {
+                                    Layout.fillWidth: true
+                                    overflow: PixelText.Elide
+                                    text: row.modelData.result + " · " + row.modelData.duration + " · " + row.modelData.kda
+                                    color: row.modelData.resultKey === "win" ? Theme.green
+                                        : row.modelData.resultKey === "loss" ? Theme.red : Theme.muted
+                                    pixelSize: 12
+                                }
+                                HudText {
+                                    Layout.fillWidth: true
+                                    overflow: PixelText.Elide
+                                    text: row.modelData.updated
+                                    color: Theme.muted
+                                    pixelSize: 11
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    Panel {
-        Layout.fillHeight: true
-        Layout.fillWidth: true
-        Layout.preferredWidth: 3
-        ColumnLayout {
-            anchors.fill: parent
-            Label { text: qsTr("События матча"); font.pixelSize: 20; font.weight: Font.DemiBold }
-            Label {
-                visible: !page.events.length
-                text: page.selected ? qsTr("Для этого матча ещё нет событий") : qsTr("Выберите матч")
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: "#a4b4c6"
-            }
-            ListView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                model: page.events
-                spacing: 8
-                clip: true
-                ScrollBar.vertical: ScrollBar {}
-                delegate: RowLayout {
-                    id: eventRow
-                    required property var modelData
-                    width: ListView.view.width - 12
-                    spacing: 14
-                    Label { text: eventRow.modelData.time; color: "#aee7d4"; Layout.preferredWidth: 51; Layout.alignment: Qt.AlignTop }
-                    Label {
-                        text: eventRow.modelData.label + (eventRow.modelData.detail ? " · " + eventRow.modelData.detail : "")
+        Panel {
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            Layout.preferredWidth: 3
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 13
+                RowLayout {
+                    Layout.fillWidth: true
+                    HudText {
+                        text: page.selectedMatch?.hero || qsTr("Match events")
                         Layout.fillWidth: true
-                        wrapMode: Text.Wrap
+                        overflow: PixelText.Elide
+                        pixelSize: 20
                     }
+                    Button {
+                        text: qsTr("Export CSV")
+                        enabled: !!page.selected
+                        onClicked: {
+                            exportDialog.matchId = page.selected
+                            exportDialog.open()
+                        }
+                    }
+                }
+                HudText {
+                    visible: !!page.selectedMatch
+                    Layout.fillWidth: true
+                    overflow: PixelText.Elide
+                    text: page.selectedMatch ? "GPM " + page.selectedMatch.gpm + "  ·  " + qsTr("%1 net worth").arg(page.selectedMatch.net) : ""
+                    color: Theme.muted
+                }
+                EventFeed {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    events: page.events
+                    emptyText: page.selected ? qsTr("No events were captured for this match") : qsTr("Select a match")
                 }
             }
         }

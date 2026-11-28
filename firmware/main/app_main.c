@@ -1,4 +1,6 @@
 #include <string.h>
+#include <inttypes.h>
+#include <stdio.h>
 
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -7,13 +9,12 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 
 #include "dashboard.h"
 #include "panel.h"
 #include "transport.h"
-
-static const int64_t STALE_US = 8000000;
 
 typedef struct {
     int64_t received_at;
@@ -22,6 +23,29 @@ typedef struct {
 
 static QueueHandle_t latest;
 static SemaphoreHandle_t receive_lock;
+
+static void archive_match(nvs_handle_t archive, match_view_t *view, uint64_t *attempted)
+{
+    match_record_t current;
+    if (!match_view_record(view, &current) || *attempted == current.match_id) return;
+    *attempted = current.match_id;
+
+    char key[9];
+    snprintf(key, sizeof(key), "%08" PRIX32, view->last.hero_icon);
+    match_record_t previous;
+    size_t length = sizeof(previous);
+    esp_err_t error = nvs_get_blob(archive, key, &previous, &length);
+    if (error == ESP_OK && length == sizeof(previous)) {
+        if (previous.match_id == current.match_id) return;
+        view->comparison = match_record_compare(&current, &previous);
+    } else if (error != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW("tracker", "Could not read match record: %s", esp_err_to_name(error));
+        return;
+    }
+    error = nvs_set_blob(archive, key, &current, sizeof(current));
+    if (error == ESP_OK) error = nvs_commit(archive);
+    if (error != ESP_OK) ESP_LOGW("tracker", "Could not save match record: %s", esp_err_to_name(error));
+}
 
 gsi_result_t transport_publish(char *body, size_t length, gsi_source_t source)
 {
@@ -54,6 +78,9 @@ void app_main(void)
     ESP_ERROR_CHECK(dashboard_draw(previous_screen, &previous_link, &empty, NULL));
     ESP_ERROR_CHECK(panel_show());
     ESP_ERROR_CHECK(device_settings_init());
+    nvs_handle_t archive;
+    const bool archive_available = nvs_open("hero_records_v1", NVS_READWRITE, &archive) == ESP_OK;
+    uint64_t archive_attempted = 0;
 
     latest = xQueueCreate(1, sizeof(update_t));
     receive_lock = xSemaphoreCreateMutex();
@@ -92,6 +119,9 @@ void app_main(void)
         match_view_notice_policy(&view, settings.hp_low, settings.notice_mask);
         if (received) {
             match_view_accept(&view, &update.match, update.received_at);
+            if (archive_available && update.match.phase == MATCH_FINISHED) {
+                archive_match(archive, &view, &archive_attempted);
+            }
             if (update.received_at != 0 &&
                 (update.match.phase != MATCH_FINISHED || view.finished_at == update.received_at)) {
                 last_activity = update.received_at;
@@ -117,10 +147,13 @@ void app_main(void)
         if (update.received_at == 0 || update.match.phase == MATCH_FINISHED) {
             screen = link.usb || link.ip[0] ? SCREEN_WAITING :
                 link.ap_name[0] ? SCREEN_SETUP : SCREEN_WIFI;
-        } else if (now - update.received_at >= STALE_US) {
-            screen = SCREEN_STALE;
         } else {
-            screen = SCREEN_MATCH;
+            const int64_t age_us = now - update.received_at;
+            const match_feed_t feed = match_feed_state(age_us);
+            const bool playing = update.match.phase == MATCH_LIVE || update.match.phase == MATCH_PRE_GAME;
+            screen = feed == MATCH_FEED_LOST ? SCREEN_STALE :
+                feed == MATCH_FEED_STALE && playing ? SCREEN_LAST_FRAME : SCREEN_MATCH;
+            if (screen == SCREEN_LAST_FRAME) link.packet_age = (int)(age_us / 1000000);
         }
         bool show_summary = match_view_summary_active(&view, now);
         if (show_summary) {
@@ -129,15 +162,32 @@ void app_main(void)
         if (screen != SCREEN_SETUP && now - last_activity >= settings.idle_seconds * INT64_C(1000000)) {
             screen = SCREEN_BLANK;
         }
-        const match_t *match = screen == SCREEN_MATCH ? (show_summary ? &view.last : &update.match) : &empty;
+        const bool has_frame = screen == SCREEN_MATCH || screen == SCREEN_LAST_FRAME;
+        const match_t *last_summary = screen == SCREEN_WAITING ? match_view_last_summary(&view) : NULL;
+        const match_t *match = has_frame ? (show_summary ? &view.last : &update.match) :
+            last_summary ? last_summary : &empty;
         match_signals_t signals = {0};
-        if (screen == SCREEN_MATCH) {
+        if (has_frame) {
             signals = match_view_signals(&view, now);
+            if (screen == SCREEN_LAST_FRAME) {
+                signals.notice = (match_notice_t){0};
+                signals.hp_glow = 0;
+                signals.teleport_glow = 0;
+                signals.buyback_ready_hint = false;
+                signals.teleport_empty_hint = false;
+                signals.respawn_hint = false;
+                signals.hp_trail_opacity = 0;
+                signals.hp_trail_from = 0;
+                signals.hp_lost = 0;
+                memset(signals.ability_glow, 0, sizeof(signals.ability_glow));
+                memset(signals.item_glow, 0, sizeof(signals.item_glow));
+                signals.animating = false;
+            }
         }
         if (screen != previous_screen ||
             (screen != SCREEN_MATCH && screen != SCREEN_BLANK &&
              memcmp(&link, &previous_link, sizeof(link)) != 0) ||
-            (screen == SCREEN_MATCH && (memcmp(match, &previous_match, sizeof(*match)) != 0 ||
+            ((has_frame || last_summary) && (memcmp(match, &previous_match, sizeof(*match)) != 0 ||
              memcmp(&signals, &previous_signals, sizeof(signals)) != 0))) {
             ESP_ERROR_CHECK(dashboard_draw(screen, &link, match, &signals));
             previous_screen = screen;

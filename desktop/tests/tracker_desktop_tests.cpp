@@ -1,4 +1,5 @@
 #include "gsi_server.h"
+#include "icon_atlas.h"
 #include "match_history.h"
 
 #include <QCoreApplication>
@@ -31,7 +32,7 @@ QByteArray post(quint16 port, const QByteArray &body)
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
-    if (argc != 2) return 1;
+    if (argc != 3) return 1;
     QFile fixture(app.arguments().at(1));
     if (!fixture.open(QIODevice::ReadOnly)) return 2;
     const auto original = QJsonDocument::fromJson(fixture.readAll()).object();
@@ -67,6 +68,41 @@ int main(int argc, char *argv[])
     next.insert("items", items);
     history.accept(next, 1400);
     const auto events = history.events("8400526601");
-    if (events.size() != 1 || events.first().detail != "magic_wand") return 11;
+    if (events.size() != 1 || events.first().detail != "magic_wand" ||
+        history.firstObserved("magic_wand") != 1275 || history.liveEvents().size() != 1) return 11;
+
+    auto demoMap = next.value("map").toObject();
+    demoMap.insert("matchid", "0");
+    next.insert("map", demoMap);
+    history.accept(next, 2000);
+    if (history.matches().size() != 1 || !history.liveEvents().isEmpty()) return 12;
+    auto player = next.value("player").toObject();
+    player.insert("kills", 8);
+    next.insert("player", player);
+    history.accept(next, 2600);
+    if (history.liveEvents().size() != 1 || history.liveEvents().first().kind != "kills" || history.matches().size() != 1) return 13;
+    auto hero = next.value("hero").toObject();
+    hero.insert("health", 180);
+    next.insert("hero", hero);
+    items = next.value("items").toObject();
+    items.insert("slot0", QJsonObject{{"name", "item_black_king_bar"}, {"cooldown", 7}});
+    next.insert("items", items);
+    history.accept(next, 3100);
+    if (history.liveEvents().size() != 3 || history.liveEvents().at(1).kind != "low_hp") return 16;
+    items.insert("slot0", QJsonObject{{"name", "item_black_king_bar"}, {"cooldown", 0}});
+    next.insert("items", items);
+    history.accept(next, 3600);
+    history.accept(next, 4100);
+    if (history.liveEvents().size() != 4 || history.liveEvents().first().kind != "item_ready") return 17;
+
+    QFile atlasFile(app.arguments().at(2));
+    if (!atlasFile.open(QIODevice::ReadOnly)) return 14;
+    const QByteArray atlas = atlasFile.readAll();
+    const auto *data = reinterpret_cast<const uint8_t *>(atlas.constData());
+    icon_t icon{};
+    if (!icon_atlas_find(data, size_t(atlas.size()), icon_id("npc_dota_hero_axe"), &icon) ||
+        icon.width != 64 || icon.height != 48 || !icon.title_length ||
+        icon_atlas_find(data, 24, icon_id("npc_dota_hero_axe"), &icon) ||
+        !icon_atlas_find(data, size_t(atlas.size()), icon_id("item_blink"), &icon)) return 15;
     return 0;
 }

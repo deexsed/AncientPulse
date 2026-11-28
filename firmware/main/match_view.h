@@ -5,10 +5,32 @@
 
 enum { FARM_MINUTES = 5 };
 
+typedef enum {
+    KEY_UNKNOWN, KEY_ABSENT, KEY_UNLEARNED, KEY_EMPTY, KEY_COOLDOWN, KEY_BLOCKED, KEY_READY, KEY_BAG, KEY_STASH,
+} key_state_t;
+
+typedef struct {
+    key_state_t state;
+    int seconds;
+} key_action_t;
+
+enum { KEY_ULT, KEY_BKB, KEY_BLINK, KEY_TP, KEY_ACTION_COUNT };
+
+typedef enum { MATCH_FEED_FRESH, MATCH_FEED_STALE, MATCH_FEED_LOST } match_feed_t;
+
 typedef struct {
     int last_hits;
     int gpm;
 } farm_minute_t;
+
+typedef struct {
+    uint64_t match_id;
+    int32_t gpm, lh_at_10;
+} match_record_t;
+
+typedef struct {
+    int gpm, lh_at_10;
+} match_delta_t;
 
 typedef struct {
     farm_minute_t farm[FARM_MINUTES];
@@ -16,7 +38,12 @@ typedef struct {
     int best_last_hits, best_minute, peak_gpm;
     int item_clock[GSI_ITEM_SLOTS - 1];
     uint8_t ability_glow[GSI_ABILITY_SLOTS], item_glow[GSI_ITEM_SLOTS];
-    uint8_t hp_glow;
+    uint8_t hp_glow, teleport_glow;
+    uint8_t hp_trail_opacity;
+    int hp_trail_from, hp_lost;
+    bool low_hp;
+    bool buyback_ready_hint, teleport_empty_hint, respawn_hint;
+    match_delta_t comparison;
     bool animating;
 } match_signals_t;
 
@@ -29,6 +56,11 @@ typedef struct {
     bool inventory_gap;
     int64_t last_at, finished_at;
     int64_t ability_ready_at[GSI_ABILITY_SLOTS], item_ready_at[GSI_ITEM_SLOTS];
+    int64_t teleport_ready_at;
+    int64_t buyback_hint_at, teleport_hint_at;
+    int64_t hp_lost_at, respawn_hint_at;
+    int hp_trail_from, lh_at_10;
+    match_delta_t comparison;
     match_notices_t notices;
 } match_view_t;
 
@@ -37,5 +69,11 @@ void match_view_notice_policy(match_view_t *view, uint8_t hp, uint32_t enabled);
 void match_view_accept(match_view_t *view, const match_t *match, int64_t received_at);
 void match_view_tick(match_view_t *view, int64_t now);
 bool match_view_summary_active(const match_view_t *view, int64_t now);
+const match_t *match_view_last_summary(const match_view_t *view);
 match_signals_t match_view_signals(const match_view_t *view, int64_t now);
 bool match_item_is_blink(uint32_t id);
+key_action_t match_teleport_state(const match_t *match);
+void match_key_actions(const match_t *match, key_action_t actions[KEY_ACTION_COUNT]);
+match_feed_t match_feed_state(int64_t age_us);
+bool match_view_record(const match_view_t *view, match_record_t *record);
+match_delta_t match_record_compare(const match_record_t *current, const match_record_t *previous);

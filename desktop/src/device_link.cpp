@@ -79,8 +79,15 @@ QString DeviceLink::status() const
 {
     if (!usbToken_.isEmpty() && usbToken_ == token_) return tr("USB · %1").arg(serial_.portName());
     if (wifiReady()) return tr("Wi-Fi · %1").arg(wifi_.toString());
-    if (!usbToken_.isEmpty()) return tr("Токен USB-устройства отличается");
-    return tr("Устройство не найдено");
+    if (!usbToken_.isEmpty()) return tr("USB device pairing does not match");
+    return tr("Device offline");
+}
+
+QString DeviceLink::selectedChannel() const
+{
+    if (!usbToken_.isEmpty() && usbToken_ == token_) return "USB";
+    if (wifiReady()) return "Wi-Fi";
+    return {};
 }
 
 QString DeviceLink::address() const
@@ -191,7 +198,7 @@ void DeviceLink::serialFailed()
     if (job == Job::ReadSettings || job == Job::SaveSettings || queuedJob_ != Job::Idle) {
         queuedJob_ = Job::Idle;
         queued_.clear();
-        emit operationFinished(false, tr("Соединение USB прервано"));
+        emit operationFinished(false, tr("USB connection lost"));
     }
     pump();
     emit changed();
@@ -218,10 +225,10 @@ void DeviceLink::readSerial()
             emit settingsLoaded(QJsonDocument::fromJson(line.sliced(4)).object());
         } else if (job == Job::SaveSettings && line == "SET OK") {
             consumed = true;
-            emit operationFinished(true, tr("Настройки сохранены"));
+            emit operationFinished(true, tr("Settings saved"));
         } else if ((job == Job::ReadSettings || job == Job::SaveSettings) && line.startsWith("ERR ")) {
             consumed = true;
-            emit operationFinished(false, tr("Устройство отклонило настройки (%1)").arg(QString::fromLatin1(line)));
+            emit operationFinished(false, tr("ESP32 rejected settings (%1)").arg(QString::fromLatin1(line)));
         }
         if (consumed) {
             serialTimeout_.stop();
@@ -279,6 +286,7 @@ void DeviceLink::recordDelivery(const QString &channel)
 {
     if (lastChannel_ != channel) qCInfo(deviceLog).noquote() << "ESP32 confirmed GSI via" << channel;
     delivered_ = clock_.elapsed();
+    ++deliveredCount_;
     lastChannel_ = channel;
 }
 
@@ -286,7 +294,7 @@ void DeviceLink::settings(const QJsonObject &changes, const QByteArray &recovery
 {
     if (queuedJob_ != Job::Idle || serialJob_ == Job::ReadSettings || serialJob_ == Job::SaveSettings ||
         networkBusy_) {
-        emit operationFinished(false, tr("Устройство занято. Повторите через секунду."));
+        emit operationFinished(false, tr("ESP32 is busy. Try again in a moment."));
         return;
     }
     const bool write = !changes.isEmpty();
@@ -298,7 +306,7 @@ void DeviceLink::settings(const QJsonObject &changes, const QByteArray &recovery
         return;
     }
     if (!wifiReady() && recoveryKey.isEmpty()) {
-        emit operationFinished(false, tr("Подключите USB или войдите в сеть настройки ESP32"));
+        emit operationFinished(false, tr("Connect over USB or join the ESP32 recovery network"));
         return;
     }
     const auto ip = recoveryKey.isEmpty() ? wifi_ : QHostAddress("192.168.4.1");
@@ -309,9 +317,9 @@ void DeviceLink::settings(const QJsonObject &changes, const QByteArray &recovery
     connect(reply, &QNetworkReply::finished, this, [this, reply, write] {
         networkBusy_ = false;
         if (reply->error() != QNetworkReply::NoError) {
-            emit operationFinished(false, tr("Настройки недоступны: %1").arg(reply->errorString()));
+            emit operationFinished(false, tr("Could not read or save settings: %1").arg(reply->errorString()));
         } else if (write) {
-            emit operationFinished(true, tr("Настройки сохранены"));
+            emit operationFinished(true, tr("Settings saved"));
         } else {
             emit settingsLoaded(QJsonDocument::fromJson(reply->readAll()).object());
         }
@@ -323,12 +331,12 @@ void DeviceLink::settings(const QJsonObject &changes, const QByteArray &recovery
 void DeviceLink::uploadFirmware(const QString &file)
 {
     if (!wifiReady() || networkBusy_) {
-        emit operationFinished(false, tr("Для OTA нужна доступная ESP32 по Wi-Fi"));
+        emit operationFinished(false, tr("Firmware updates require a Wi-Fi connection to your ESP32"));
         return;
     }
     QFile image(file);
     if (!image.open(QIODevice::ReadOnly) || image.size() < 256 || image.size() > 0x1f0000) {
-        emit operationFinished(false, tr("Нужен файл приложения ESP32-C3, помещающийся в OTA-слот"));
+        emit operationFinished(false, tr("Select an ESP32-C3 app image that fits the OTA slot"));
         return;
     }
     const QByteArray binary = image.readAll();
@@ -347,8 +355,8 @@ void DeviceLink::uploadFirmware(const QString &file)
             wifiSeen_ = -20000;
             nextProbe_ = 0;
         }
-        emit operationFinished(ok, ok ? tr("Обновление принято. ESP32 перезапускается.") :
-            tr("Ошибка OTA: %1").arg(reply->errorString()));
+        emit operationFinished(ok, ok ? tr("Image accepted. ESP32 is restarting.") :
+            tr("Firmware update failed: %1").arg(reply->errorString()));
         reply->deleteLater();
         pump();
     });

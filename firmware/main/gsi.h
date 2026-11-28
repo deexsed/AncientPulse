@@ -10,6 +10,10 @@ enum {
     GSI_ABILITY_SLOTS = 6,
     GSI_ITEM_SLOTS = 7,
     GSI_OWNED_SLOTS = 17,
+    GSI_BACKPACK_FIRST = 6,
+    GSI_STASH_FIRST = 9,
+    GSI_NEUTRAL_SLOT = 15,
+    GSI_TELEPORT_SLOT = GSI_OWNED_SLOTS - 1,
 };
 
 typedef enum {
@@ -43,6 +47,7 @@ typedef struct {
     int kills, deaths, assists, last_hits, denies, gold, net_worth, gpm, xpm;
     int buyback_cost, buyback_cooldown;
     action_t abilities[GSI_ABILITY_SLOTS], items[GSI_ITEM_SLOTS];
+    action_t teleport;
     uint32_t inventory_mask, inventory[GSI_OWNED_SLOTS];
 } match_t;
 
