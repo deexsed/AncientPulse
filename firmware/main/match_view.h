@@ -2,6 +2,7 @@
 
 #include "gsi.h"
 #include "match_notice.h"
+#include "objectives.h"
 
 enum { FARM_MINUTES = 5 };
 
@@ -67,6 +68,7 @@ typedef struct {
     bool low_hp;
     bool buyback_ready_hint, teleport_empty_hint, respawn_hint;
     match_delta_t comparison;
+    objective_view_t objectives;
     bool animating;
 } match_signals_t;
 
@@ -91,6 +93,7 @@ typedef struct {
     uint8_t records;
     match_delta_t comparison;
     match_notices_t notices;
+    objective_history_t objective_history;
     uint8_t skill_locks, item_locks;
     bool teleport_lock;
 } match_view_t;

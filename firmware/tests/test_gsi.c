@@ -68,6 +68,15 @@ int main(int argc, char **argv)
     CHECK(match.alive == 0 && match.respawn == 18 && match.gold == GSI_UNKNOWN);
     CHECK(match.net_worth == GSI_UNKNOWN && !match.net_worth_estimated);
     CHECK(match.health == GSI_UNKNOWN && match.items[0].name[0] == '\0');
+    CHECK(parse("{" AUTH ",\"map\":{\"game_state\":\"DOTA_GAMERULES_STATE_GAME_IN_PROGRESS\","
+        "\"name\":\"start\",\"game_time\":1200,\"tormentor_state\":\"respawning\","
+        "\"tormentor_state_end_seconds\":34},\"events\":[{\"event_type\":\"chat_message\",\"game_time\":1190},"
+        "{\"event_type\":\"roshan_killed\",\"game_time\":1180},{\"event_type\":\"aegis_picked_up\","
+        "\"game_time\":1183}]}", &match) == GSI_OK);
+    CHECK(match.objectives.standard_schedule && match.objectives.game_time == 1200);
+    CHECK(match.objectives.tormentor == OBJECTIVE_STATE_COUNTDOWN && match.objectives.tormentor_seconds == 34);
+    CHECK(match.objectives.event_count == 2 && match.objectives.events[0].kind == OBJECTIVE_ROSHAN_KILLED &&
+        match.objectives.events[1].kind == OBJECTIVE_AEGIS_PICKED_UP);
     CHECK(parse("{" AUTH "," LIVE ",\"player\":{\"net_worth_estimate\":11640}}", &match) == GSI_OK);
     CHECK(match.net_worth == 11640 && match.net_worth_estimated);
     CHECK(parse("{" AUTH "," LIVE ",\"player\":{\"net_worth\":0,\"net_worth_estimate\":11640}}", &match) == GSI_OK);

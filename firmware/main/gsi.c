@@ -243,6 +243,46 @@ static void read_actions(const cJSON *root, match_t *match, const char *hero_id)
     }
 }
 
+static objective_state_t objective_state(const char *name)
+{
+    if (!strcmp(name, "alive")) return OBJECTIVE_STATE_ALIVE;
+    if (!strcmp(name, "respawn_base") || !strcmp(name, "has_not_spawned") || !strcmp(name, "respawning"))
+        return OBJECTIVE_STATE_COUNTDOWN;
+    if (!strcmp(name, "respawn_variable")) return OBJECTIVE_STATE_WINDOW;
+    if (!strcmp(name, "aegis_held")) return OBJECTIVE_STATE_AEGIS;
+    return OBJECTIVE_STATE_UNKNOWN;
+}
+
+static void read_objectives(const cJSON *root, const cJSON *map, objective_feed_t *feed)
+{
+    const int mode = number(map, "game_mode", 0);
+    const char *mode_name = string(map, "game_mode");
+    const char *map_name = string(map, "name");
+    feed->standard_schedule = !*string(map, "customgamename") &&
+        (!*map_name || !strcmp(map_name, "start") || !strcmp(map_name, "dota")) &&
+        mode != 23 && strcmp(mode_name, "23") && strcmp(mode_name, "turbo") &&
+        strcmp(mode_name, "DOTA_GAMEMODE_TURBO");
+    feed->game_time = number(map, "game_time", 0);
+    feed->roshan = objective_state(string(map, "roshan_state"));
+    feed->roshan_seconds = number(map, "roshan_state_end_seconds", 0);
+    feed->tormentor = objective_state(string(map, "tormentor_state"));
+    feed->tormentor_seconds = number(map, "tormentor_state_end_seconds", 0);
+    const cJSON *event = NULL;
+    const cJSON *events = cJSON_GetObjectItemCaseSensitive(root, "events");
+    if (!cJSON_IsArray(events)) return;
+    cJSON_ArrayForEach(event, events) {
+        const char *type = string(event, "event_type");
+        objective_event_kind_t kind = !strcmp(type, "roshan_killed") ? OBJECTIVE_ROSHAN_KILLED :
+            !strcmp(type, "aegis_picked_up") ? OBJECTIVE_AEGIS_PICKED_UP :
+            !strcmp(type, "aegis_denied") ? OBJECTIVE_AEGIS_DENIED :
+            !strcmp(type, "tormentor_killed") ? OBJECTIVE_TORMENTOR_KILLED : OBJECTIVE_EVENT_NONE;
+        const int time = number(event, "game_time", 0);
+        if (!kind || time < 0) continue;
+        if (feed->event_count == GSI_OBJECTIVE_EVENTS) break;
+        feed->events[feed->event_count++] = (objective_event_t){time, kind};
+    }
+}
+
 static match_t snapshot(const cJSON *root)
 {
     const cJSON *map = cJSON_GetObjectItemCaseSensitive(root, "map");
@@ -292,6 +332,7 @@ static match_t snapshot(const cJSON *root)
     result.hero_icon = icon_id(string(hero, "name"));
     display_name(result.hero, sizeof(result.hero), hero_id);
     read_actions(root, &result, hero_id);
+    read_objectives(root, map, &result.objectives);
     return result;
 }
 

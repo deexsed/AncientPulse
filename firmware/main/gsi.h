@@ -14,6 +14,7 @@ enum {
     GSI_STASH_FIRST = 9,
     GSI_NEUTRAL_SLOT = 15,
     GSI_TELEPORT_SLOT = GSI_OWNED_SLOTS - 1,
+    GSI_OBJECTIVE_EVENTS = 16,
 };
 
 typedef enum {
@@ -26,6 +27,29 @@ typedef enum {
 } match_phase_t;
 
 typedef enum { TEAM_UNKNOWN, TEAM_RADIANT, TEAM_DIRE } team_t;
+
+typedef enum {
+    OBJECTIVE_EVENT_NONE, OBJECTIVE_ROSHAN_KILLED, OBJECTIVE_AEGIS_PICKED_UP,
+    OBJECTIVE_AEGIS_DENIED, OBJECTIVE_TORMENTOR_KILLED,
+} objective_event_kind_t;
+
+typedef enum {
+    OBJECTIVE_STATE_UNKNOWN, OBJECTIVE_STATE_ALIVE, OBJECTIVE_STATE_COUNTDOWN,
+    OBJECTIVE_STATE_WINDOW, OBJECTIVE_STATE_AEGIS,
+} objective_state_t;
+
+typedef struct {
+    int game_time;
+    objective_event_kind_t kind;
+} objective_event_t;
+
+typedef struct {
+    int game_time, roshan_seconds, tormentor_seconds;
+    objective_state_t roshan, tormentor;
+    bool standard_schedule;
+    uint8_t event_count;
+    objective_event_t events[GSI_OBJECTIVE_EVENTS];
+} objective_feed_t;
 
 typedef struct {
     char name[9];
@@ -49,6 +73,7 @@ typedef struct {
     action_t abilities[GSI_ABILITY_SLOTS], items[GSI_ITEM_SLOTS];
     action_t teleport;
     uint32_t inventory_mask, inventory[GSI_OWNED_SLOTS];
+    objective_feed_t objectives;
 } match_t;
 
 typedef enum { GSI_OK, GSI_BAD_JSON, GSI_FORBIDDEN } gsi_result_t;

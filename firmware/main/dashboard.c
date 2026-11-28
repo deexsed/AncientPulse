@@ -827,43 +827,18 @@ static void farm_stats(canvas_t c, const match_t *match, const match_signals_t *
     }
 }
 
-static void live_farm_chart(canvas_t c, const match_t *match, const farm_minute_t *farm)
+static void storage_hints(canvas_t c, const match_t *match)
 {
-    char trend[24] = "GPM / LAST 5M";
-    if (farm && farm[0].gpm >= 0 && farm[FARM_MINUTES - 1].gpm >= 0) {
-        int change = farm[FARM_MINUTES - 1].gpm - farm[0].gpm;
-        if (change >= -99999 && change <= 99999) snprintf(trend, sizeof(trend), "GPM %+d / 5M", change);
-    }
-    label(c, 8, 207, 1, MUTED, trend);
+    if (c.bottom <= 190 || c.top >= 197) return;
     key_action_t actions[KEY_ACTION_COUNT];
     match_key_actions(match, actions);
     const char *const storage[] = {"BAG", "STASH"};
     for (int key = KEY_BKB; key <= KEY_BLINK; ++key) {
-        key_state_t state = actions[key].state;
-        if (state == KEY_BAG || state == KEY_STASH) {
-            char value[16];
-            snprintf(value, sizeof(value), "%s %s", key == KEY_BKB ? "BKB" : "BLINK", storage[state - KEY_BAG]);
-            label(c, 8, 217 + 9 * (key - KEY_BKB), 1, GOLD, value);
-        }
-    }
-    if (!farm) return;
-    int ceiling = gpm_ceiling(farm);
-    for (int i = 0; i < FARM_MINUTES; ++i) {
-        if (farm[i].gpm < 0) continue;
-        int x = 113 + 40 * i;
-        int height = 1 + farm[i].gpm * 16 / ceiling;
-        if (i == FARM_MINUTES - 1) {
-            if (height < 3) height = 3;
-            rect(c, x, 223 - height, 27, 1, BLUE);
-            rect(c, x, 222, 27, 1, BLUE);
-            rect(c, x, 223 - height, 1, height, BLUE);
-            rect(c, x + 26, 223 - height, 1, height, BLUE);
-        } else {
-            rect(c, x, 223 - height, 27, height, RGB(76, 113, 149));
-        }
-        char value[8];
-        compact(value, farm[i].gpm);
-        centered(c, x + 13, 226, 1, WHITE, value);
+        const key_state_t state = actions[key].state;
+        if (state != KEY_BAG && state != KEY_STASH) continue;
+        char value[16];
+        snprintf(value, sizeof(value), "%s %s", key == KEY_BKB ? "BKB" : "BLINK", storage[state - KEY_BAG]);
+        label(c, key == KEY_BKB ? 8 : 81, 190, 1, GOLD, value);
     }
 }
 
@@ -912,6 +887,87 @@ static void prep_value(char out[10], key_action_t action)
     strcpy(out, value);
 }
 
+typedef enum {
+    OBJECTIVE_ICON_ROSHAN, OBJECTIVE_ICON_SHIELD, OBJECTIVE_ICON_TORMENTOR,
+    OBJECTIVE_ICON_WATER, OBJECTIVE_ICON_POWER, OBJECTIVE_ICON_BOUNTY, OBJECTIVE_ICON_LOTUS,
+} objective_icon_t;
+
+static const uint16_t objective_icons[][12] = {
+    [OBJECTIVE_ICON_ROSHAN] = {0x801, 0xc03, 0x606, 0x3fc, 0x7fe, 0xef7, 0xef7, 0x7fe, 0x30c, 0x39c, 0x1f8, 0x090},
+    [OBJECTIVE_ICON_TORMENTOR] = {0x060, 0x0f0, 0x198, 0x36c, 0x6f6, 0xdfb, 0xdfb, 0x6f6, 0x36c, 0x198, 0x0f0, 0x060},
+    [OBJECTIVE_ICON_WATER] = {0x060, 0x0f0, 0x0f0, 0x1f8, 0x3fc, 0x37c, 0x6fe, 0x6fe, 0x7fe, 0x3fc, 0x1f8, 0x060},
+    [OBJECTIVE_ICON_POWER] = {0x038, 0x070, 0x0e0, 0x1c0, 0x3fe, 0x3fc, 0x078, 0x0f0, 0x1e0, 0x1c0, 0x380, 0x300},
+    [OBJECTIVE_ICON_BOUNTY] = {0x0f0, 0x30c, 0x462, 0xcf3, 0x983, 0x8e1, 0x839, 0xcf1, 0xc63, 0x402, 0x30c, 0x0f0},
+    [OBJECTIVE_ICON_LOTUS] = {0x060, 0x0f0, 0x1f8, 0x9f9, 0xcf3, 0xe67, 0x76e, 0x7fe, 0x3fc, 0x0f0, 0x3fc, 0x0f0},
+    [OBJECTIVE_ICON_SHIELD] = {0x0f0, 0x3fc, 0x7fe, 0x666, 0x666, 0x7fe, 0x3fc, 0x39c, 0x198, 0x0f0, 0x060, 0x060},
+};
+
+static void objective_icon(canvas_t c, int x, int y, objective_icon_t kind, uint16_t tint, bool dim)
+{
+    icon_t aegis;
+    if (kind == OBJECTIVE_ICON_SHIELD && icon_find(icon_id("item_aegis"), &aegis)) {
+        small_sprite(c, x - 2, y - 1, 16, 14, &aegis, dim);
+        return;
+    }
+    for (int row = 0; row < 12; ++row) {
+        if (y + row < c.top || y + row >= c.bottom) continue;
+        const uint16_t pixels = objective_icons[kind][row];
+        for (int col = 0; col < 12; ++col) {
+            if (pixels & (0x800u >> col)) rect(c, x + col, y + row, 1, 1, tint);
+        }
+    }
+}
+
+static void objective_cell(canvas_t c, int x, int y, objective_icon_t icon, uint16_t accent, objective_timer_t timer)
+{
+    if (c.bottom <= y || c.top >= y + 18) return;
+    char value[35] = "--", first[16], last[16];
+    uint16_t color = WHITE;
+    switch (timer.kind) {
+    case TIMER_COUNTDOWN:
+        time_label(value, timer.seconds);
+        if (timer.seconds <= 12) color = GOLD;
+        break;
+    case TIMER_MAXIMUM:
+        time_label(first, timer.seconds);
+        snprintf(value, sizeof(value), "~%s", first);
+        if (timer.seconds <= 12) color = GOLD;
+        break;
+    case TIMER_RANGE:
+        time_label(first, timer.seconds);
+        time_label(last, timer.upper_seconds);
+        snprintf(value, sizeof(value), "%s-%s", first, last);
+        if (timer.seconds <= 12) color = GOLD;
+        break;
+    case TIMER_WINDOW:
+        time_label(first, timer.seconds);
+        snprintf(value, sizeof(value), "OPEN %s", first);
+        color = GOLD;
+        break;
+    case TIMER_CHECK: strcpy(value, "CHECK MAP"); color = MUTED; break;
+    case TIMER_ALIVE: strcpy(value, "ALIVE"); color = GREEN; break;
+    default: color = MUTED; break;
+    }
+    const bool unknown = timer.kind == TIMER_NONE;
+    rounded(c, x, y, 98, 18, SURFACE);
+    rounded(c, x + 3, y + 2, 20, 14, TILE);
+    objective_icon(c, x + 7, y + 3, icon, unknown ? MUTED : accent, unknown);
+    const int scale = fitted_scale(value, 70, 2);
+    centered(c, x + 61, y + (18 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, color, value);
+}
+
+static void objective_panel(canvas_t c, const objective_view_t *view)
+{
+    const uint16_t violet = RGB(188, 156, 255);
+    objective_cell(c, 8, STRIP_Y + 1, OBJECTIVE_ICON_ROSHAN, RED, view->roshan);
+    objective_cell(c, 111, STRIP_Y + 1, OBJECTIVE_ICON_SHIELD, GOLD, view->aegis);
+    objective_cell(c, 214, STRIP_Y + 1, OBJECTIVE_ICON_TORMENTOR, violet, view->tormentor);
+    objective_cell(c, 8, STRIP_Y + 21, view->water ? OBJECTIVE_ICON_WATER : OBJECTIVE_ICON_POWER,
+        view->water ? BLUE : violet, view->river);
+    objective_cell(c, 111, STRIP_Y + 21, OBJECTIVE_ICON_BOUNTY, GOLD, view->bounty);
+    objective_cell(c, 214, STRIP_Y + 21, OBJECTIVE_ICON_LOTUS, GREEN, view->lotus);
+}
+
 static void match_strip(canvas_t c, screen_t screen, const match_t *match,
     const dashboard_link_t *link, const match_signals_t *signals)
 {
@@ -954,8 +1010,11 @@ static void match_strip(canvas_t c, screen_t screen, const match_t *match,
         status = text;
     }
     if (!status) {
+        if (signals && signals->objectives.show) {
+            objective_panel(c, &signals->objectives);
+            return;
+        }
         rect(c, 8, STRIP_Y, 304, 1, BORDER);
-        live_farm_chart(c, match, signals ? signals->farm : NULL);
         return;
     }
     rounded(c, 8, STRIP_Y, 304, 33, SURFACE);
@@ -1329,6 +1388,7 @@ esp_err_t dashboard_draw(screen_t screen, const dashboard_link_t *link, const ma
             action_slots(canvas, match->items, GSI_ITEM_SLOTS, true, signals);
             rect(canvas, 117, 128, 1, 61, BORDER);
             teleport_slot(canvas, match, signals);
+            storage_hints(canvas, match);
             buyback(canvas, match);
             match_economy(canvas, match);
             match_strip(canvas, screen, match, link, signals);

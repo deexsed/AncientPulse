@@ -45,7 +45,8 @@ qt_add_resources(GSIstatTracker "templates"
 include(CTest)
 if(BUILD_TESTING)
     qt_add_executable(tracker_desktop_tests
-        tests/tracker_desktop_tests.cpp src/gsi_server.cpp src/match_history.cpp src/net_worth.cpp ../protocol/icon_atlas.c
+        tests/tracker_desktop_tests.cpp src/gsi_server.cpp src/match_history.cpp src/net_worth.cpp
+        src/steam_config.cpp ../protocol/icon_atlas.c
     )
     target_include_directories(tracker_desktop_tests PRIVATE src ../protocol)
     target_link_libraries(tracker_desktop_tests PRIVATE Qt6::Network Qt6::Sql)
@@ -53,6 +54,8 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/../protocol/fixtures/match.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/../firmware/main/dota_icons.bin")
     add_test(NAME desktop_net_worth COMMAND tracker_desktop_tests --economy-only
+        "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
+    add_test(NAME desktop_objectives COMMAND tracker_desktop_tests --objectives-only
         "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
 
     qt_add_executable(pixel_text_tests

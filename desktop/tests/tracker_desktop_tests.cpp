@@ -1,6 +1,7 @@
 #include "gsi_server.h"
 #include "icon_atlas.h"
 #include "match_history.h"
+#include "steam_config.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -54,6 +55,42 @@ int checkNetWorthPacket()
     const auto wire = encode(large);
     if (wire.size() != 16 * 1024 || GsiServer::withNetWorthEstimate(large, wire, 11640) != wire) return 64;
     return 0;
+}
+
+int checkObjectivePacket(const QString &temp)
+{
+    if (!QDir().mkpath(temp)) return 71;
+    QTemporaryDir directory(QDir(temp).filePath("objectives-XXXXXX"));
+    if (!directory.isValid()) return 71;
+    const auto path = directory.filePath("gamestate_integration_gsistat_tracker.cfg");
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return 72;
+    file.write("\"Probe\"\n{\n\"uri\" \"old\"\n\"auth\" { \"token\" \"GSIstatExampleToken\" }\n"
+               "\"data\" { \"map\" \"1\" \"events\" \"0\" }\n}\n");
+    file.close();
+    SteamConfig config{path, {}};
+    QString error;
+    bool changed = false;
+    if (!config.install("GSIstatExampleToken", &changed, &error) || !changed) return 73;
+    if (!file.open(QIODevice::ReadOnly) || !file.readAll().contains("\"events\" \"1\"")) return 74;
+    file.close();
+    if (!config.install("GSIstatExampleToken", &changed, &error) || changed) return 75;
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return 76;
+    file.write("\"Probe\"\n{\n\"uri\" \"old\"\n\"auth\" { \"token\" \"GSIstatExampleToken\" }\n"
+               "\"data\"\n{\n\"map\" \"1\"\n}\n}\n");
+    file.close();
+    if (!config.install("GSIstatExampleToken", &changed, &error) || !changed) return 77;
+    if (!file.open(QIODevice::ReadOnly) || !file.readAll().contains("\"events\"    \"1\"")) return 78;
+    file.close();
+
+    const QJsonObject roshan{{"game_time", 350}, {"event_type", "roshan_killed"}};
+    const QJsonObject aegis{{"game_time", 355}, {"event_type", "aegis_picked_up"}};
+    const QJsonObject generic{{"game_time", 360}, {"event_type", "generic_event"},
+        {"data", "{\"type\":\"CHAT_MESSAGE_MINIBOSS_KILL\"}"}};
+    const QJsonObject chat{{"game_time", 360}, {"event_type", "chat_message"}, {"message", "private"}};
+    const auto snapshot = GsiServer::snapshotForDevice({{"events", QJsonArray{chat, aegis, generic, roshan, roshan}}});
+    const QJsonObject tormentor{{"game_time", 360}, {"event_type", "tormentor_killed"}};
+    return snapshot.value("events").toArray() == QJsonArray{roshan, aegis, tormentor} ? 0 : 79;
 }
 
 int checkNetWorth()
@@ -203,6 +240,7 @@ int checkNetWorthObservations(const QString &temp)
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
+    if (argc == 3 && app.arguments().at(1) == "--objectives-only") return checkObjectivePacket(app.arguments().at(2));
     if (argc == 3 && app.arguments().at(1) == "--economy-only") {
         if (const int result = checkNetWorthPacket()) return result;
         const int result = checkNetWorth();

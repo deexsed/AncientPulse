@@ -280,6 +280,7 @@ void match_view_hold_pause(const match_view_t *view, match_t *match, int64_t now
         !((old->match_id && old->match_id == match->match_id) ||
           (old->hero_icon && old->hero_icon == match->hero_icon))) return;
     if (old->clock != GSI_UNKNOWN) match->clock = old->clock;
+    if (old->objectives.game_time >= 0) match->objectives.game_time = old->objectives.game_time;
     if (old->buyback_cooldown >= 0) match->buyback_cooldown = old->buyback_cooldown;
     if (old->alive == 0 && match->alive == 0 && old->respawn >= 0) match->respawn = old->respawn;
     for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) hold_action(&old->abilities[i], &match->abilities[i]);
@@ -432,6 +433,8 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
         match_view_init(view);
         match_view_notice_policy(view, hp, enabled);
     }
+    objectives_accept(&view->objective_history, match, view->last.phase == MATCH_LIVE &&
+        (!view->last_at || received_at - view->last_at >= CONTINUITY_US));
     if (match->phase == MATCH_LIVE) {
         if (!view->last_at || match_feed_state(received_at - view->last_at) != MATCH_FEED_FRESH) {
             view->last_hits = GSI_UNKNOWN;
@@ -604,6 +607,7 @@ match_signals_t match_view_signals(const match_view_t *view, int64_t now)
         .respawn_hint = view->respawn_hint_at != 0 && now - view->respawn_hint_at < RESPAWN_HINT_US,
         .comparison = view->comparison,
         .records = view->records,
+        .objectives = objectives_view(&view->objective_history, &view->last),
     };
     if (view->lead_at && now - view->lead_at < LEAD_HINT_US) signals.lead_flash = view->last_leader;
     for (int i = 0; i < 3; ++i) {

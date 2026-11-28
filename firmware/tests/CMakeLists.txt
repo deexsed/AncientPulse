@@ -11,7 +11,7 @@ if(NOT MSVC)
 endif()
 add_test(NAME gsi_parser COMMAND gsi_tests "${CMAKE_CURRENT_SOURCE_DIR}/../../protocol/fixtures/match.json")
 
-add_executable(match_view_tests test_match_view.c ../main/match_view.c ../main/match_notice.c)
+add_executable(match_view_tests test_match_view.c ../main/match_view.c ../main/match_notice.c ../main/objectives.c)
 target_include_directories(match_view_tests PRIVATE ../main ../../protocol)
 target_compile_features(match_view_tests PRIVATE c_std_17)
 add_test(NAME match_view COMMAND match_view_tests)

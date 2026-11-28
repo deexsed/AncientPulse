@@ -381,6 +381,61 @@ static int test_progress_lead_and_records(void)
     return 0;
 }
 
+static int test_objectives(void)
+{
+    match_view_t view;
+    match_view_init(&view);
+    match_t match = {.match_id = 42, .phase = MATCH_PRE_GAME, .clock = -5,
+        .objectives = {.standard_schedule = true, .game_time = 5}};
+    match_view_accept(&view, &match, 1000000);
+    CHECK(!match_view_signals(&view, 1000000).objectives.show);
+    match.phase = MATCH_LIVE;
+    match.clock = 112;
+    match.objectives.game_time = 122;
+    match_view_accept(&view, &match, 2000000);
+    objective_view_t panel = match_view_signals(&view, 2000000).objectives;
+    CHECK(panel.show && panel.water && panel.river.seconds == 8);
+    CHECK(panel.tormentor.seconds == 788 && panel.bounty.seconds == 128 && panel.lotus.seconds == 68);
+
+    match.clock = 900;
+    match.objectives.game_time = 950;
+    match.objectives.event_count = 5;
+    match.objectives.events[0] = (objective_event_t){900, OBJECTIVE_ROSHAN_KILLED};
+    match.objectives.events[1] = (objective_event_t){910, OBJECTIVE_AEGIS_PICKED_UP};
+    match.objectives.events[2] = (objective_event_t){932, OBJECTIVE_TORMENTOR_KILLED};
+    match.objectives.events[3] = match.objectives.events[0];
+    match.objectives.events[4] = (objective_event_t){960, OBJECTIVE_ROSHAN_KILLED}; // Future timestamp.
+    match_view_accept(&view, &match, 3000000);
+    panel = match_view_signals(&view, 3000000).objectives;
+    CHECK(panel.show && !panel.water && panel.roshan.kind == TIMER_RANGE);
+    CHECK(panel.roshan.seconds == 370 && panel.roshan.upper_seconds == 550);
+    CHECK(panel.aegis.kind == TIMER_MAXIMUM && panel.aegis.seconds == 260 && panel.tormentor.seconds == 582);
+    match_view_accept(&view, &match, 4000000);
+    CHECK(!view.objective_history.roshan[1]);
+
+    match.objectives.events[4] = (objective_event_t){949, OBJECTIVE_AEGIS_DENIED};
+    match_view_accept(&view, &match, 5000000);
+    CHECK(match_view_signals(&view, 5000000).objectives.aegis.kind == TIMER_NONE);
+    match.paused = true;
+    match_view_accept(&view, &match, 6000000);
+    CHECK(!match_view_signals(&view, 6000000).objectives.show);
+
+    match.paused = false;
+    match.objectives.event_count = 0;
+    match.objectives.roshan = OBJECTIVE_STATE_WINDOW;
+    match.objectives.roshan_seconds = 50;
+    match.objectives.tormentor = OBJECTIVE_STATE_ALIVE;
+    match_view_accept(&view, &match, 7000000);
+    panel = match_view_signals(&view, 7000000).objectives;
+    CHECK(panel.roshan.kind == TIMER_WINDOW && panel.roshan.seconds == 50 && panel.tormentor.kind == TIMER_ALIVE);
+
+    match.match_id = 43;
+    match.objectives = (objective_feed_t){.standard_schedule = true, .game_time = 950};
+    match_view_accept(&view, &match, 8000000);
+    CHECK(match_view_signals(&view, 8000000).objectives.roshan.kind == TIMER_NONE);
+    return 0;
+}
+
 int main(void)
 {
     match_view_t view;
@@ -469,5 +524,5 @@ int main(void)
     CHECK(view.farm[3].gpm == GSI_UNKNOWN && view.farm[4].last_hits == GSI_UNKNOWN);
     return test_notices_and_items() || test_key_actions_and_priority() ||
         test_context_hints() || test_trail_storage_and_comparison() || test_farm_feed_gap() ||
-        test_lock_and_pause() || test_progress_lead_and_records();
+        test_lock_and_pause() || test_progress_lead_and_records() || test_objectives();
 }

@@ -16,6 +16,8 @@ QByteArray read(const QString &path)
 
 const QRegularExpression tokenRe(R"re("token"\s+"([A-Za-z0-9]{16,64})")re");
 const QRegularExpression uriRe(R"re(("uri"\s+")[^"\r\n]+("))re");
+const QRegularExpression dataRe(R"re(("data"\s*\{)([^{}]*)(\}))re");
+const QRegularExpression eventsRe(R"re("events"\s+"([^"\r\n]*)")re");
 }
 
 SteamConfig SteamConfig::locate()
@@ -71,6 +73,18 @@ bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
         return false;
     }
     text.replace(old.capturedStart(1), old.capturedLength(1), QString::fromLatin1(key));
+    const auto data = dataRe.match(text);
+    if (data.hasMatch()) {
+        auto fields = data.captured(2);
+        const auto enabled = eventsRe.match(fields);
+        if (enabled.hasMatch()) {
+            fields.replace(enabled.capturedStart(1), enabled.capturedLength(1), QStringLiteral("1"));
+        } else {
+            const auto newline = text.contains("\r\n") ? QStringLiteral("\r\n") : QStringLiteral("\n");
+            fields.prepend(newline + QStringLiteral("        \"events\"    \"1\"") + newline);
+        }
+        text.replace(data.capturedStart(2), data.capturedLength(2), fields);
+    }
     const QByteArray next = text.toUtf8();
     if (next == original) {
         token = key;

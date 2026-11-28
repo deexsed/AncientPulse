@@ -1,6 +1,7 @@
 #include "gsi_server.h"
 
 #include <QJsonDocument>
+#include <QMap>
 #include <QRegularExpression>
 #include <QTcpSocket>
 #include <QTimer>
@@ -9,6 +10,33 @@ namespace {
 constexpr qsizetype MaxHeader = 4096;
 constexpr qsizetype MaxBody = 256 * 1024;
 constexpr qsizetype MaxDevice = 16 * 1024;
+constexpr qsizetype ObjectiveEventLimit = 16;
+
+QJsonArray objectiveEvents(const QJsonArray &events)
+{
+    QMap<QPair<int, QString>, QJsonObject> ordered;
+    for (const auto entry : events) {
+        const auto event = entry.toObject();
+        const double seconds = event.value("game_time").toDouble(-1);
+        if (!(seconds >= 0 && seconds <= 999999)) continue;
+        auto type = event.value("event_type").toString();
+        if (type == "generic_event") {
+            const auto fields = QJsonDocument::fromJson(event.value("data").toString().toUtf8()).object();
+            if (fields.value("type").toString() == "CHAT_MESSAGE_MINIBOSS_KILL") type = "tormentor_killed";
+        }
+        if (type != "roshan_killed" && type != "aegis_picked_up" && type != "aegis_denied" &&
+            type != "tormentor_killed") continue;
+        const int time = int(seconds);
+        ordered.insert({time, type}, {{"event_type", type}, {"game_time", time}});
+    }
+    QJsonArray result;
+    qsizetype skip = ordered.size() - ObjectiveEventLimit;
+    for (auto it = ordered.cbegin(); it != ordered.cend(); ++it) {
+        if (skip-- > 0) continue;
+        result.append(it.value());
+    }
+    return result;
+}
 
 void reply(QTcpSocket *socket, const QByteArray &status)
 {
@@ -50,6 +78,8 @@ QJsonObject GsiServer::snapshotForDevice(const QJsonObject &full)
         player.remove("net_worth_estimate");
         snapshot.insert("player", player);
     }
+    const auto events = objectiveEvents(full.value("events").toArray());
+    if (!events.isEmpty()) snapshot.insert("events", events);
     return snapshot;
 }
 
@@ -134,12 +164,32 @@ void GsiServer::acceptConnections()
                 finish("400 Bad Request");
                 return;
             }
-            const auto packet = snapshotForDevice(incoming.object());
+            auto packet = snapshotForDevice(incoming.object());
             if (token_.isEmpty() || packet.value("auth").toObject().value("token").toString().toUtf8() != token_) {
                 finish("403 Forbidden");
                 return;
             }
-            const QByteArray wire = QJsonDocument(packet).toJson(QJsonDocument::Compact);
+            const auto id = packet.value("map").toObject().value("matchid");
+            const auto match = id.isString() ? id.toString().toUtf8() : QByteArray::number(id.toInteger());
+            if (!match.isEmpty() && match != "0" &&
+                packet.value("player").toObject().value("activity").toString() != "spectating") {
+                if (match != objectiveMatch_) {
+                    objectiveMatch_ = match;
+                    objectiveEvents_ = {};
+                }
+                const auto received = packet.value("events").toArray();
+                if (!received.isEmpty()) {
+                    auto merged = objectiveEvents_;
+                    for (const auto event : received) merged.append(event);
+                    objectiveEvents_ = objectiveEvents(merged);
+                }
+                if (!objectiveEvents_.isEmpty()) packet.insert("events", objectiveEvents_);
+            }
+            QByteArray wire = QJsonDocument(packet).toJson(QJsonDocument::Compact);
+            if (wire.size() > MaxDevice && packet.contains("events")) {
+                packet.remove("events");
+                wire = QJsonDocument(packet).toJson(QJsonDocument::Compact);
+            }
             if (wire.size() > MaxDevice) {
                 finish("413 Content Too Large");
                 return;

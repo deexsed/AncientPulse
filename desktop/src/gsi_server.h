@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QTcpServer>
 
@@ -22,4 +23,6 @@ private:
     void acceptConnections();
     QTcpServer server_;
     QByteArray token_;
+    QByteArray objectiveMatch_;
+    QJsonArray objectiveEvents_;
 };

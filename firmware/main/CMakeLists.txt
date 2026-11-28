@@ -7,7 +7,7 @@ if(CONFIG_TRACKER_HAS_WIFI)
 endif()
 
 idf_component_register(
-    SRCS "app_main.c" "gsi.c" "dashboard.c" "device_settings.c" "icons.c" "match_view.c" "match_notice.c" "panel.c"
+    SRCS "app_main.c" "gsi.c" "dashboard.c" "device_settings.c" "icons.c" "match_view.c" "match_notice.c" "objectives.c" "panel.c"
          "../../protocol/icon_atlas.c" "../../protocol/display_glyphs.c" ${transport_sources}
     INCLUDE_DIRS "." "../../protocol"
     EMBED_FILES "dota_icons.bin"
