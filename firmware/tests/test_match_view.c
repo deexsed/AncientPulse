@@ -38,6 +38,7 @@ static int test_notices_and_items(void)
     match_view_tick(&view, 1200000);
     CHECK(view.notices.active.notice.kind == NOTICE_ITEM);
     CHECK(view.notices.active.notice.value == 1 && view.item_clock[1] == 62);
+    CHECK(view.notices.active.notice.items[0].icon == bkb && view.notices.active.notice.items[0].clock == 62);
 
     match.inventory[1] = 0;
     match.inventory[2] = bkb;
@@ -214,6 +215,57 @@ static int test_context_hints(void)
     return 0;
 }
 
+static int test_trail_storage_and_comparison(void)
+{
+    match_view_t view;
+    match_view_init(&view);
+    match_record_t record;
+    const uint32_t blink = icon_id("item_arcane_blink");
+    const uint32_t bkb = icon_id("item_black_king_bar");
+    match_t match = {
+        .phase = MATCH_LIVE, .match_id = 101, .hero_icon = icon_id("npc_dota_hero_axe"),
+        .alive = 1, .health = 1500, .max_health = 2000, .gpm = 520, .clock = 599,
+        .last_hits = 83, .inventory_mask = 0x1ffff,
+        .inventory = {[GSI_BACKPACK_FIRST] = blink, [GSI_STASH_FIRST] = bkb},
+    };
+    key_action_t keys[KEY_ACTION_COUNT];
+    match_key_actions(&match, keys);
+    CHECK(keys[KEY_BLINK].state == KEY_BAG && keys[KEY_BKB].state == KEY_STASH);
+    match.items[0] = (action_t){.icon = blink, .cooldown = 17};
+    match_key_actions(&match, keys);
+    CHECK(keys[KEY_BLINK].state == KEY_COOLDOWN && keys[KEY_BLINK].seconds == 17);
+    match_view_accept(&view, &match, 1000000);
+    CHECK(!match_view_record(&view, &record));
+
+    match.clock = 601;
+    match.health = 1120;
+    match_view_accept(&view, &match, 2000000);
+    match_signals_t signals = match_view_signals(&view, 2100000);
+    CHECK(signals.hp_trail_from == 1500 && signals.hp_lost == 380 && signals.hp_trail_opacity > 0);
+    CHECK(!match_view_signals(&view, 3200000).hp_lost);
+    CHECK(view.lh_at_10 == 83);
+    match.alive = 0;
+    match_view_accept(&view, &match, 3500000);
+    match.alive = 1;
+    match.health = 1800;
+    match_view_accept(&view, &match, 4200000);
+    CHECK(match_view_signals(&view, 4300000).respawn_hint);
+    match.health = 1250;
+    match_view_accept(&view, &match, 4600000);
+    CHECK(!match_view_signals(&view, 4700000).respawn_hint && match_view_signals(&view, 4700000).hp_lost == 550);
+
+    match.phase = MATCH_FINISHED;
+    match_view_accept(&view, &match, 5000000);
+    CHECK(match_view_record(&view, &record) && record.match_id == 101 && record.lh_at_10 == 83);
+    match_record_t previous = {100, 450, 78};
+    match_delta_t delta = match_record_compare(&record, &previous);
+    CHECK(delta.gpm == 70 && delta.lh_at_10 == 5);
+    CHECK(match_record_compare(&record, &record).gpm == GSI_UNKNOWN);
+    previous.lh_at_10 = GSI_UNKNOWN;
+    CHECK(match_record_compare(&record, &previous).lh_at_10 == GSI_UNKNOWN);
+    return 0;
+}
+
 int main(void)
 {
     match_view_t view;
@@ -294,5 +346,6 @@ int main(void)
     CHECK(!match_view_summary_active(&view, 18000001));
     CHECK(match_view_last_summary(&view) == NULL);
     CHECK(view.farm[3].gpm == GSI_UNKNOWN && view.farm[4].last_hits == GSI_UNKNOWN);
-    return test_notices_and_items() || test_key_actions_and_priority() || test_context_hints();
+    return test_notices_and_items() || test_key_actions_and_priority() ||
+        test_context_hints() || test_trail_storage_and_comparison();
 }

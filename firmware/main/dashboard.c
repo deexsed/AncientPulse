@@ -262,7 +262,12 @@ static void gauge(canvas_t c, int y, const char *title, int value, int maximum, 
     compact(current, value);
     compact(limit, maximum);
     snprintf(value_text, sizeof(value_text), "%s / %s", current, limit);
-    label(c, 87, y, 1, accent, title);
+    char loss[21];
+    if (trail && trail->low_hp && trail->hp_lost > 0 && trail->hp_lost < 100000) {
+        snprintf(loss, sizeof(loss), "LOW HP -%u", (unsigned)trail->hp_lost);
+        if (strlen(loss) + strlen(value_text) <= 23) title = loss;
+    }
+    label(c, 87, y, 1, trail && trail->hp_lost > 0 && !trail->low_hp ? GOLD : accent, title);
     label(c, 230 - (int)strlen(value_text) * 6, y, 1, number_color, value_text);
     rect(c, 87, y + 10, 143, 4, BORDER);
     if (value >= 0 && maximum > 0) {
@@ -297,6 +302,7 @@ static void buyback(canvas_t c, const match_t *match)
         }
         status = reserve;
         accent = balance >= 0 ? GREEN : GOLD;
+        if (balance >= 0 && match->buyback_cooldown == 0) status = "READY";
     }
     bool on_cooldown = match->buyback_cooldown > 0;
     centered(c, 273, 58, 1, MUTED, "BUYBACK");
@@ -763,7 +769,8 @@ static void important_cooldowns(canvas_t c, const match_t *match, const match_si
     rect(c, 12, 228, 296, 1, BORDER);
     bool buyback = signals && signals->buyback_ready_hint;
     bool empty_tp = signals && signals->teleport_empty_hint;
-    if (buyback || empty_tp) {
+    bool respawn = signals && signals->respawn_hint && !signals->low_hp;
+    if (!respawn && (buyback || empty_tp)) {
         if (buyback) centered(c, empty_tp ? 86 : 160, 232, 1, GREEN, "BUYBACK READY");
         if (empty_tp) centered(c, buyback ? 234 : 160, 232, 1, GOLD, "NO TP SCROLLS");
         return;
@@ -776,7 +783,6 @@ static void important_cooldowns(canvas_t c, const match_t *match, const match_si
         [KEY_EMPTY] = "EMPTY", [KEY_BLOCKED] = "BLOCKED", [KEY_READY] = "READY",
         [KEY_BAG] = "BAG", [KEY_STASH] = "STASH",
     };
-    bool respawn = signals && signals->respawn_hint && !signals->low_hp;
     const int order[] = {KEY_TP, KEY_BKB, KEY_ULT};
     const int count = respawn ? 4 : 3;
     const int width = 296 / count;
