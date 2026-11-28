@@ -181,7 +181,9 @@ ColumnLayout {
                     visible: !!page.selectedMatch
                     Layout.fillWidth: true
                     overflow: PixelText.Elide
-                    text: page.selectedMatch ? "GPM " + page.selectedMatch.gpm + "  ·  " + qsTr("%1 net worth").arg(page.selectedMatch.net) : ""
+                     text: page.selectedMatch ? "GPM " + page.selectedMatch.gpm + "  ·  "
+                         + (page.selectedMatch.netEstimated ? qsTr("%1 net worth (est.)") : qsTr("%1 net worth"))
+                             .arg(page.selectedMatch.net) : ""
                     color: Theme.muted
                 }
                 EventFeed {

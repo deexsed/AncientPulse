@@ -257,6 +257,7 @@ void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArra
         }
         const auto phaseText = phase.endsWith("POST_GAME") ? tr("Match ended") : map.value("paused").toBool() ? tr("Paused") :
             phase.endsWith("PRE_GAME") ? tr("Preparing") : tr("In progress");
+        const auto net = history_.netWorth();
         next = {{"hero", words(hero.value("name").toString())}, {"heroKey", hero.value("name").toString()},
             {"level", number(hero, "level")}, {"phase", phaseText},
             {"time", timeText(map.value("clock_time").toInt(-86401))}, {"paused", map.value("paused").toBool()},
@@ -265,7 +266,8 @@ void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArra
             {"hpRatio", fraction("health", "max_health")}, {"mpRatio", fraction("mana", "max_mana")},
             {"mp", number(hero, "mana") + " / " + number(hero, "max_mana")}, {"kda", kda},
             {"hits", number(player, "last_hits") + " / " + number(player, "denies")},
-            {"gold", number(player, "gold")}, {"net", number(player, "net_worth")},
+            {"gold", number(player, "gold")}, {"net", net.gold < 0 ? "—" : QLocale().toString(net.gold)},
+            {"netEstimated", net.estimated},
             {"gpm", number(player, "gpm")}, {"xpm", number(player, "xpm")},
             {"buyback", number(hero, "buyback_cost")}, {"buybackCd", buyback < 0 ? "—" : timeText(buyback)},
             {"buybackBalance", buybackBalance}, {"dead", hero.value("alive").isBool() && !hero.value("alive").toBool()},
@@ -371,7 +373,8 @@ void TrackerSession::refreshHistory()
             {"result", result}, {"resultKey", match.result},
             {"duration", match.duration < 0 ? "—" : timeText(match.duration)}, {"kda", match.kda},
             {"gpm", match.gpm < 0 ? "—" : QLocale().toString(match.gpm)},
-            {"net", match.net < 0 ? "—" : QLocale().toString(match.net)},
+            {"net", match.net.gold < 0 ? "—" : QLocale().toString(match.net.gold)},
+            {"netEstimated", match.net.estimated},
             {"updated", QLocale().toString(match.updated, QLocale::ShortFormat)}});
     }
     if (matches_ != next) {
@@ -409,9 +412,10 @@ void TrackerSession::exportMatch(const QString &matchId, const QUrl &file)
         return output.write(row) == row.size();
     };
     bool ok = output.write("\xef\xbb\xbf") == 3 &&
-        line({"Match ID", "Hero", "Result", "Duration", "K/D/A", "GPM", "Net worth"}) &&
+        line({"Match ID", "Hero", "Result", "Duration", "K/D/A", "GPM", "Net worth", "Net worth estimated"}) &&
         line({match->id, words(match->hero), match->result, timeText(match->duration), match->kda,
-            QString::number(match->gpm), QString::number(match->net)}) &&
+            QString::number(match->gpm), match->net.gold < 0 ? QString() : QString::number(match->net.gold),
+            match->net.gold < 0 ? QString() : match->net.estimated ? "Yes" : "No"}) &&
         line({"Time", "Event", "Detail"});
     for (const auto &event : timeline(matchId)) {
         const auto data = event.toMap();

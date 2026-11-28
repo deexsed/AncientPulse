@@ -52,6 +52,7 @@ if(BUILD_TESTING)
     add_test(NAME tracker_desktop COMMAND tracker_desktop_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/../protocol/fixtures/match.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/../firmware/main/dota_icons.bin")
+    add_test(NAME desktop_net_worth COMMAND tracker_desktop_tests --economy-only)
 
     qt_add_executable(pixel_text_tests
         tests/pixel_text_tests.cpp src/pixel_text.cpp src/pixel_text.h ../protocol/display_glyphs.c)

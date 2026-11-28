@@ -199,7 +199,7 @@ ScrollView {
                         ["K / D / A", "kda", Theme.text],
                         [qsTr("LH / DN"), "hits", Theme.blue],
                         [qsTr("Gold"), "gold", Theme.gold],
-                        [qsTr("Net worth"), "net", Theme.text],
+                        [page.match.netEstimated ? qsTr("Net est.") : qsTr("Net worth"), "net", Theme.text],
                         ["GPM", "gpm", Theme.text],
                         ["XPM", "xpm", Theme.text]
                     ]

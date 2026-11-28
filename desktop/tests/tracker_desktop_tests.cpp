@@ -27,11 +27,82 @@ QByteArray post(quint16 port, const QByteArray &body)
     loop.exec();
     return response;
 }
+
+int checkNetWorth()
+{
+    MatchHistory history(":memory:");
+    if (!history.isOpen()) return 21;
+    const QJsonObject empty{{"name", "empty"}};
+    QJsonObject items{{"slot0", empty}, {"slot1", empty}, {"slot2", empty}, {"slot3", empty},
+                      {"slot6", empty}, {"stash0", empty}, {"teleport0", empty}};
+    QJsonObject player{{"gold", 3000}, {"deaths", 0}};
+    QJsonObject hero{{"name", "npc_dota_hero_axe"}, {"alive", true}, {"buyback_cooldown", 0}};
+    QJsonObject map{{"matchid", "8400526602"}, {"game_state", "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"}};
+    qint64 now = 100;
+    const auto sample = [&](int expected, bool estimated = true) {
+        map.insert("clock_time", int(now / 1000));
+        history.accept({{"map", map}, {"player", player}, {"hero", hero}, {"items", items}}, now);
+        now += 600;
+        auto result = history.netWorth();
+        return result.gold == expected && result.estimated == estimated;
+    };
+
+    if (!sample(3000)) return 22;
+    items.insert("slot0", QJsonObject{{"name", "item_blink"}});
+    player.insert("gold", 750);
+    if (!sample(3000)) return 23;
+    items.insert("slot1", QJsonObject{{"name", "item_tango"}, {"item_charges", 3}});
+    player.insert("gold", 660);
+    if (!sample(3000)) return 24;
+    items.insert("slot1", QJsonObject{{"name", "item_tango"}, {"item_charges", 2}});
+    if (!sample(2970)) return 25;
+
+    // An inventory-to-stash move cannot explain the gold loss from death.
+    items.insert("stash0", items.value("slot0"));
+    items.insert("slot0", empty);
+    items.insert("teleport0", QJsonObject{{"name", "item_tpscroll"}, {"item_charges", 1}});
+    player.insert("gold", 500);
+    player.insert("deaths", 1);
+    hero.insert("alive", false);
+    if (!sample(2810)) return 26;
+    hero.insert("alive", true);
+    if (!sample(2810)) return 27;
+
+    items.insert("slot2", QJsonObject{{"name", "item_magic_wand"}, {"item_charges", 2}});
+    player.insert("gold", 300);
+    if (!sample(2810)) return 28;
+    items.insert("slot2", QJsonObject{{"name", "item_magic_wand"}, {"item_charges", 0}});
+    items.insert("slot1", empty);
+    if (!sample(2750)) return 29;
+
+    items.insert("slot0", QJsonObject{{"name", "item_branches"}});
+    items.insert("slot3", QJsonObject{{"name", "item_circlet"}});
+    player.insert("gold", 150);
+    if (!sample(2600)) return 30;
+    items.insert("slot6", QJsonObject{{"name", "item_faerie_fire"}});
+    hero.insert("buyback_cooldown", 480);
+    player.insert("gold", 100);
+    if (!sample(2550)) return 31;
+    player.insert("net_worth", 0);
+    if (!sample(0, false)) return 32;
+    player.remove("net_worth");
+    map.insert("game_state", "DOTA_GAMERULES_STATE_POST_GAME");
+    if (!sample(2550)) return 33;
+    const auto matches = history.matches();
+    if (matches.size() != 1 || matches.front().net.gold != 2550 || !matches.front().net.estimated) return 34;
+    map.insert("matchid", "8400526603");
+    map.insert("game_state", "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS");
+    if (!sample(100)) return 35;
+    items = {};
+    if (!sample(-1, false)) return 36;
+    return 0;
+}
 }
 
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments() == QStringList{app.arguments().first(), "--economy-only"}) return checkNetWorth();
     if (argc != 3) return 1;
     QFile fixture(app.arguments().at(1));
     if (!fixture.open(QIODevice::ReadOnly)) return 2;
