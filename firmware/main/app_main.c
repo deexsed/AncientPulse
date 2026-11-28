@@ -118,6 +118,7 @@ void app_main(void)
         const device_settings_t settings = device_settings_get();
         match_view_notice_policy(&view, settings.hp_low, settings.notice_mask);
         if (received) {
+            match_view_hold_pause(&view, &update.match, update.received_at);
             match_view_accept(&view, &update.match, update.received_at);
             if (archive_available && update.match.phase == MATCH_FINISHED) {
                 archive_match(archive, &view, &archive_attempted);
@@ -171,6 +172,7 @@ void app_main(void)
             signals = match_view_signals(&view, now);
             if (screen == SCREEN_LAST_FRAME) {
                 signals.notice = (match_notice_t){0};
+                signals.fight = (fight_delta_t){0};
                 signals.hp_glow = 0;
                 signals.teleport_glow = 0;
                 signals.buyback_ready_hint = false;

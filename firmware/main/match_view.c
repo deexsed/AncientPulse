@@ -264,6 +264,50 @@ static bool new_match(const match_t *previous, const match_t *current)
            current->clock < previous->clock - 10)));
 }
 
+static void hold_action(const action_t *old, action_t *current)
+{
+    if (old->icon && current->icon == old->icon && old->cooldown >= 0) current->cooldown = old->cooldown;
+}
+
+void match_view_hold_pause(const match_view_t *view, match_t *match, int64_t now)
+{
+    const match_t *old = &view->last;
+    if (!match->paused || old->phase != match->phase || !view->last_at ||
+        match_feed_state(now - view->last_at) != MATCH_FEED_FRESH || new_match(old, match) ||
+        !((old->match_id && old->match_id == match->match_id) ||
+          (old->hero_icon && old->hero_icon == match->hero_icon))) return;
+    if (old->clock != GSI_UNKNOWN) match->clock = old->clock;
+    if (old->buyback_cooldown >= 0) match->buyback_cooldown = old->buyback_cooldown;
+    if (old->alive == 0 && match->alive == 0 && old->respawn >= 0) match->respawn = old->respawn;
+    for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) hold_action(&old->abilities[i], &match->abilities[i]);
+    for (int i = 0; i < GSI_ITEM_SLOTS; ++i) hold_action(&old->items[i], &match->items[i]);
+    hold_action(&old->teleport, &match->teleport);
+}
+
+static bool locked(const action_t *old, const action_t *current)
+{
+    return current->icon && current->icon == old->icon && !current->passive &&
+        current->level != 0 && old->level != 0 && old->cooldown == 0 && current->cooldown == 0 &&
+        old->can_cast == 0 && current->can_cast == 0;
+}
+
+static void accept_locks(match_view_t *view, const match_t *match, int64_t now, bool continuous)
+{
+    view->skill_locks = 0;
+    view->item_locks = 0;
+    view->teleport_lock = false;
+    if (!continuous || match->paused || view->last.paused || match->alive != 1 || view->last.alive != 1 ||
+        match_feed_state(now - view->last_at) != MATCH_FEED_FRESH) return;
+    for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) {
+        if (locked(&view->last.abilities[i], &match->abilities[i])) view->skill_locks |= (uint8_t)(1u << i);
+    }
+    for (int i = 0; i < GSI_ITEM_SLOTS; ++i) {
+        if (locked(&view->last.items[i], &match->items[i])) view->item_locks |= (uint8_t)(1u << i);
+    }
+    view->teleport_lock = match->teleport.charges != 0 && view->last.teleport.charges != 0 &&
+        locked(&view->last.teleport, &match->teleport);
+}
+
 static bool track_items(match_view_t *view, const match_t *match, bool recent,
     int prior_slots[GSI_OWNED_SLOTS])
 {
@@ -316,6 +360,9 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
         view->teleport_hint_at = 0;
         view->hp_lost_at = 0;
         view->respawn_hint_at = 0;
+        view->skill_locks = 0;
+        view->item_locks = 0;
+        view->teleport_lock = false;
         view->notices = (match_notices_t){
             .hp_threshold = view->notices.hp_threshold, .enabled = view->notices.enabled,
         };
@@ -329,6 +376,9 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
         match_view_notice_policy(view, hp, enabled);
     }
     if (match->phase == MATCH_LIVE) {
+        if (!view->last_at || match_feed_state(received_at - view->last_at) != MATCH_FEED_FRESH) {
+            view->last_hits = GSI_UNKNOWN;
+        }
         accept_farm(view, match);
     }
     if ((match->phase == MATCH_LIVE || match->phase == MATCH_FINISHED) && match->gpm > view->peak_gpm) {
@@ -336,6 +386,7 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
     }
     bool recent = view->last_at && received_at - view->last_at < CONTINUITY_US;
     bool continuous = recent && match->phase == MATCH_LIVE && view->last.phase == MATCH_LIVE;
+    accept_locks(view, match, received_at, continuous);
     if (match->phase == MATCH_LIVE && view->lh_at_10 == GSI_UNKNOWN && match->last_hits >= 0 &&
         (match->clock == 600 || (continuous && match->clock > 600 && match->clock <= 602 &&
          view->last.clock >= 598 && view->last.clock < 600 && view->last.last_hits == match->last_hits))) {
@@ -346,7 +397,9 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
         (view->last.phase == MATCH_LIVE || view->last.phase == MATCH_PRE_GAME);
     int prior_slots[GSI_OWNED_SLOTS];
     bool track_new = track_items(view, match, recent && inventory_playing, prior_slots);
-    match_notices_accept(&view->notices, &view->last, match, continuous,
+    match_notices_accept(&view->notices, &view->last, match,
+        continuous && !match->paused && !view->last.paused,
+        match_feed_state(received_at - view->last_at) == MATCH_FEED_FRESH,
         track_new ? prior_slots : NULL, received_at);
     if (continuous && !view->last.paused && !match->paused && view->last.alive != 0 && match->alive != 0) {
         for (int i = 0; i < GSI_ABILITY_SLOTS; ++i) {
@@ -442,6 +495,8 @@ match_signals_t match_view_signals(const match_view_t *view, int64_t now)
 {
     match_signals_t signals = {
         .notice = view->notices.active.notice,
+        .fight = now < view->notices.fight_until ? view->notices.fight : (fight_delta_t){0},
+        .skill_locks = view->skill_locks, .item_locks = view->item_locks, .teleport_lock = view->teleport_lock,
         .best_last_hits = view->best_last_hits, .best_minute = view->best_minute,
         .peak_gpm = view->peak_gpm,
         .buyback_ready_hint = view->buyback_hint_at != 0 && now - view->buyback_hint_at < HINT_US,

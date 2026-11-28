@@ -163,88 +163,81 @@ static uint16_t notice_text(const match_notice_t *notice, char text[24])
     }
 }
 
-static void item_notice(canvas_t c, const match_notice_t *notice)
+static int fitted_scale(const char *value, int width, int maximum)
 {
-    rounded(c, 98, 29, 124, 12, TILE);
-    for (int i = 0; i < 2 && notice->items[i].icon; ++i) {
-        const notice_item_t *item = &notice->items[i];
-        const int x = 103 + i * 46;
-        icon_t icon;
-        if (icon_find(item->icon, &icon)) {
-            for (int row = 0; row < 10; ++row) {
-                for (int col = 0; col < 10; ++col) {
-                    int at = (row * icon.height / 10) * icon.width + col * icon.width / 10;
-                    uint8_t packed = icon.pixels[at / 2];
-                    int color = (at & 1 ? packed & 15 : packed >> 4) * 2;
-                    rect(c, x + col, 30 + row, 1, 1,
-                        (uint16_t)(icon.palette[color] << 8 | icon.palette[color + 1]));
-                }
-            }
-        } else {
-            centered(c, x + 5, 32, 1, GOLD, "?");
-        }
-        char time[16];
-        time_label(time, item->clock);
-        label(c, x + 11, 32, 1, GOLD, strlen(time) <= 6 ? time : "--:--");
-    }
-    if (notice->value > 2) {
-        char extra[5];
-        snprintf(extra, sizeof(extra), "+%u", (unsigned)((notice->value - 2) > 99 ? 99 : notice->value - 2));
-        label(c, 199, 32, 1, MUTED, extra);
-    } else if (!notice->items[1].icon) {
-        label(c, 174, 32, 1, MUTED, "NEW ITEM");
-    }
+    int scale = width / ((int)strlen(value) * DISPLAY_GLYPH_ADVANCE - 1);
+    return scale < 1 ? 1 : scale > maximum ? maximum : scale;
 }
 
-static void header(canvas_t c, const match_t *match, const match_notice_t *notice, int stale_age)
+static void summary_header(canvas_t c, const match_t *match)
 {
-    if (c.top >= 41) {
-        return;
-    }
-    int radiant = match->radiant_score;
-    int dire = match->dire_score;
-    if (match->team == TEAM_RADIANT && radiant == GSI_UNKNOWN) {
-        radiant = match->team_score;
-    }
-    if (match->team == TEAM_DIRE && dire == GSI_UNKNOWN) {
-        dire = match->team_score;
-    }
+    if (c.top >= 41) return;
+    int radiant = match->team == TEAM_RADIANT && match->radiant_score == GSI_UNKNOWN ?
+        match->team_score : match->radiant_score;
+    int dire = match->team == TEAM_DIRE && match->dire_score == GSI_UNKNOWN ?
+        match->team_score : match->dire_score;
     score(c, 8, "RADIANT", radiant, GREEN, match->team == TEAM_RADIANT);
     score(c, 224, "DIRE", dire, RED, match->team == TEAM_DIRE);
-
     char clock[16];
     time_label(clock, match->clock);
-    centered(c, 160, 6, strlen(clock) > 6 ? 2 : 3, WHITE, clock);
-    const char *status = "LIVE MATCH";
-    uint16_t color = BLUE;
-    if (match->phase == MATCH_FINISHED) {
-        status = match->winner == TEAM_RADIANT ? "RADIANT WINS" :
-            match->winner == TEAM_DIRE ? "DIRE WINS" : "MATCH COMPLETE";
-        color = GOLD;
-    } else if (match->paused) {
-        status = "PAUSED";
-        color = GOLD;
-    } else if (match->phase == MATCH_PRE_GAME) {
-        status = "PRE GAME";
-        color = MUTED;
+    centered(c, 160, 6, fitted_scale(clock, 128, 3), WHITE, clock);
+    const char *result = match->winner == TEAM_RADIANT ? "RADIANT WINS" :
+        match->winner == TEAM_DIRE ? "DIRE WINS" : "MATCH COMPLETE";
+    centered(c, 160, 32, 1, GOLD, result);
+}
+
+static void header_value(canvas_t c, int center, int width, const char *title,
+    const char *value, uint16_t color)
+{
+    int scale = fitted_scale(value, width, 2);
+    centered(c, center, 4, 1, MUTED, title);
+    centered(c, center, 14 + (14 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, color, value);
+}
+
+static void count_label(char out[8], int value)
+{
+    if (value < 0) strcpy(out, "-");
+    else if (value > 999) strcpy(out, "999+");
+    else snprintf(out, 8, "%u", (unsigned)value);
+}
+
+static void match_header(canvas_t c, const match_t *match)
+{
+    if (c.top >= 30) return;
+    int radiant = match->team == TEAM_RADIANT && match->radiant_score == GSI_UNKNOWN ?
+        match->team_score : match->radiant_score;
+    int dire = match->team == TEAM_DIRE && match->dire_score == GSI_UNKNOWN ?
+        match->team_score : match->dire_score;
+    char number[12];
+    count_label(number, radiant);
+    header_value(c, 25, 34, "RAD", number, GREEN);
+    count_label(number, dire);
+    header_value(c, 295, 34, "DIRE", number, RED);
+    char k[8], d[8], a[8], kda[27];
+    count_label(k, match->kills);
+    count_label(d, match->deaths);
+    count_label(a, match->assists);
+    snprintf(kda, sizeof(kda), "%s/%s/%s", k, d, a);
+    if (strlen(kda) > 11) snprintf(kda, sizeof(kda), "%s/%s/%s",
+        match->kills > 99 ? "99+" : k, match->deaths > 99 ? "99+" : d,
+        match->assists > 99 ? "99+" : a);
+    header_value(c, 76, 65, "K/D/A", kda, WHITE);
+    if (match->gold >= 0) snprintf(number, sizeof(number), "%u", (unsigned)match->gold);
+    else strcpy(number, "-");
+    header_value(c, 246, 62, "GOLD", number, GOLD);
+
+    char clock[16];
+    if (match->clock >= 3600) {
+        unsigned seconds = (unsigned)match->clock;
+        snprintf(clock, sizeof(clock), "%u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    } else {
+        time_label(clock, match->clock);
     }
-    char event[24];
-    if (stale_age >= 0) {
-        snprintf(event, sizeof(event), "STALE - %dS", stale_age);
-        status = event;
-        color = GOLD;
-        rounded(c, 98, 29, 124, 12, TILE);
-    } else if (match->phase == MATCH_LIVE && !match->paused && notice && notice->kind != NOTICE_NONE) {
-        if (notice->kind == NOTICE_ITEM && notice->items[0].icon) {
-            item_notice(c, notice);
-            return;
-        }
-        color = notice_text(notice, event);
-        status = event;
-        rounded(c, 98, 29, 124, 12, TILE);
-        rect(c, 100, 31, 2, 8, color);
-    }
-    centered(c, 160, 32, 1, color, status);
+    int scale = fitted_scale(clock, 96, 3);
+    centered(c, 160, 4 + (21 - DISPLAY_GLYPH_HEIGHT * scale) / 2, scale, WHITE, clock);
+    rect(c, 110, 5, 1, 21, BORDER);
+    rect(c, 210, 5, 1, 21, BORDER);
+    rect(c, 8, 29, 304, 1, BORDER);
 }
 
 static uint16_t mix_color(uint16_t from, uint16_t to, unsigned amount)
@@ -255,109 +248,79 @@ static uint16_t mix_color(uint16_t from, uint16_t to, unsigned amount)
     return (uint16_t)(red << 11 | green << 5 | blue);
 }
 
-static void gauge(canvas_t c, int y, const char *title, int value, int maximum, uint16_t accent,
-    uint16_t number_color, const match_signals_t *trail)
+static void small_sprite(canvas_t c, int x, int y, int width, int height, const icon_t *icon)
 {
-    char current[8], limit[8], value_text[20];
-    compact(current, value);
-    compact(limit, maximum);
-    snprintf(value_text, sizeof(value_text), "%s / %s", current, limit);
-    char loss[21];
-    if (trail && trail->low_hp && trail->hp_lost > 0 && trail->hp_lost < 100000) {
-        snprintf(loss, sizeof(loss), "LOW HP -%u", (unsigned)trail->hp_lost);
-        if (strlen(loss) + strlen(value_text) <= 23) title = loss;
-    }
-    label(c, 87, y, 1, trail && trail->hp_lost > 0 && !trail->low_hp ? GOLD : accent, title);
-    label(c, 230 - (int)strlen(value_text) * 6, y, 1, number_color, value_text);
-    rect(c, 87, y + 10, 143, 4, BORDER);
-    if (value >= 0 && maximum > 0) {
-        int filled = value >= maximum ? 143 : (int)((int64_t)143 * value / maximum);
-        if (trail && trail->hp_trail_opacity && trail->hp_trail_from > value) {
-            int from = trail->hp_trail_from >= maximum ? 143 :
-                (int)((int64_t)143 * trail->hp_trail_from / maximum);
-            rect(c, 87 + filled, y + 10, from - filled, 4,
-                mix_color(BORDER, GOLD, trail->hp_trail_opacity));
+    int first = c.top > y ? c.top - y : 0;
+    int last = c.bottom < y + height ? c.bottom - y : height;
+    for (int row = first; row < last; ++row) {
+        for (int col = 0; col < width; ++col) {
+            int at = (row * icon->height / height) * icon->width + col * icon->width / width;
+            uint8_t packed = icon->pixels[at / 2];
+            int color = (at & 1 ? packed & 15 : packed >> 4) * 2;
+            rect(c, x + col, y + row, 1, 1,
+                (uint16_t)(icon->palette[color] << 8 | icon->palette[color + 1]));
         }
-        rect(c, 87, y + 10, filled, 4, accent);
     }
 }
 
-static void buyback(canvas_t c, const match_t *match)
+static void gauge(canvas_t c, int y, const char *title, int value, int maximum,
+    const uint16_t gradient[3], const match_signals_t *trail)
 {
-    rounded(c, 240, 52, 66, 55, TILE);
-    char price[12] = "-";
-    if (match->buyback_cost > 0) {
-        snprintf(price, sizeof(price), "%d", match->buyback_cost);
-    }
-    char cooldown[20] = "CD ";
-    char reserve[18];
-    const char *status = "GOLD COST";
-    uint16_t accent = GOLD;
-    if (match->buyback_cost > 0 && match->gold >= 0) {
-        int balance = match->gold - match->buyback_cost;
-        if (balance >= 0) {
-            snprintf(reserve, sizeof(reserve), "RES +%d", balance);
-        } else {
-            snprintf(reserve, sizeof(reserve), "NEED %d", -balance);
+    enum { X = 105, W = 207, H = 15, PEAK = 4 };
+    if (c.bottom <= y || c.top >= y + H) return;
+    const bool low = trail && trail->low_hp;
+    const int center = X + W / 2;
+    const int baseline = y + (H - DISPLAY_GLYPH_HEIGHT) / 2;
+    label(c, 89, baseline, 1, low ? RED : gradient[1], title);
+    rect(c, X, y, W, H, BORDER);
+    if (value >= 0 && maximum > 0) {
+        int filled = value >= maximum ? W : (int)((int64_t)W * value / maximum);
+        if (trail && trail->hp_trail_opacity && trail->hp_trail_from > value) {
+            int from = trail->hp_trail_from >= maximum ? W :
+                (int)((int64_t)W * trail->hp_trail_from / maximum);
+            rect(c, X + filled, y, from - filled, H, mix_color(BORDER, GOLD, trail->hp_trail_opacity));
         }
-        status = reserve;
-        accent = balance >= 0 ? GREEN : GOLD;
-        if (balance >= 0 && match->buyback_cooldown == 0) status = "READY";
+        for (int row = 0; row < H && filled; ++row) {
+            if (y + row < c.top || y + row >= c.bottom) continue;
+            uint16_t color = row <= PEAK ?
+                mix_color(gradient[0], gradient[1], (unsigned)(255 * row / PEAK)) :
+                mix_color(gradient[1], gradient[2], (unsigned)(255 * (row - PEAK) / (H - 1 - PEAK)));
+            if (low) color = mix_color(color, RED, 140 + trail->hp_glow / 3);
+            rect(c, X, y + row, filled, 1, color);
+        }
     }
-    bool on_cooldown = match->buyback_cooldown > 0;
-    centered(c, 273, 58, 1, MUTED, "BUYBACK");
-    centered(c, 273, 70, strlen(price) <= 5 ? 2 : 1, accent, price);
-    centered(c, 273, on_cooldown ? 87 : 94, 1, MUTED, status);
-    if (on_cooldown) {
-        time_label(cooldown + 3, match->buyback_cooldown);
-        centered(c, 273, 98, 1, RED, cooldown);
-    }
+    char now[8], max[8], value_text[18];
+    compact(now, value);
+    compact(max, maximum);
+    snprintf(value_text, sizeof(value_text), "%s/%s", now, max);
+    centered(c, center - 1, baseline, 1, BG, value_text);
+    centered(c, center + 1, baseline, 1, BG, value_text);
+    centered(c, center, baseline - 1, 1, BG, value_text);
+    centered(c, center, baseline + 1, 1, BG, value_text);
+    centered(c, center, baseline, 1, WHITE, value_text);
 }
 
 static void hero_panel(canvas_t c, const match_t *match, const match_signals_t *signals)
 {
-    if (c.bottom <= 46 || c.top >= 113) {
-        return;
-    }
-    rounded(c, 8, 46, 304, 67, SURFACE);
-    rounded(c, 13, 51, 66, 50, BORDER);
+    if (c.bottom <= 34 || c.top >= 70) return;
     icon_t hero;
-    char title[25];
-    if (icon_find(match->hero_icon, &hero) && hero.width == 64 && hero.height == 48) {
-        sprite(c, 14, 52, &hero, match->alive == 0, false);
-        int length = hero.title_length < sizeof(title) ? hero.title_length : sizeof(title) - 1;
-        snprintf(title, sizeof(title), "%.*s", length, hero.title);
-    } else {
-        centered(c, 46, 69, 2, MUTED, "?");
-        title[0] = '\0';
-    }
-    const char *name = title[0] ? title : match->hero[0] ? match->hero : "HERO";
-    label(c, 87, strlen(name) > 11 ? 58 : 54, strlen(name) > 11 ? 1 : 2, WHITE, name);
-    char value[8], level[13];
-    compact(value, match->level);
-    snprintf(level, sizeof(level), "LVL %s", value);
-    rounded(c, 18, 94, 56, 14, BG);
-    centered(c, 46, 98, 1, GOLD, level);
-    if (match->alive == 0) {
-        char respawn[16];
-        time_label(respawn, match->respawn);
-        rounded(c, 17, 70, 58, 14, BG);
-        centered(c, 46, 74, 1, RED, respawn);
-    }
-    const bool low_hp = signals && signals->low_hp;
-    const uint8_t hp_glow = signals ? signals->hp_glow : 0;
-    char loss[11];
-    const char *title_hp = low_hp ? "LOW HP" : "HP";
-    if (signals && signals->hp_lost > 0 && !low_hp) {
-        if (signals->hp_lost < 100000) snprintf(loss, sizeof(loss), "-%u HP", (unsigned)signals->hp_lost);
-        else strcpy(loss, "HP DROP");
-        title_hp = loss;
-    }
-    gauge(c, 73, title_hp, match->health, match->max_health,
-        low_hp ? mix_color(RED, WHITE, hp_glow / 3) : GREEN,
-        mix_color(WHITE, RED, hp_glow), signals);
-    gauge(c, 93, "MP", match->mana, match->max_mana, BLUE, WHITE, NULL);
-    buyback(c, match);
+    const bool portrait = icon_find(match->hero_icon, &hero);
+    if (portrait) small_sprite(c, 8, 37, 36, 27, &hero);
+    else centered(c, 26, 44, 2, MUTED, "?");
+    char name[8], level[8], level_label[12];
+    const char *title = portrait && hero.title_length ? hero.title :
+        match->hero[0] ? match->hero : "HERO";
+    size_t length = portrait && hero.title_length ? hero.title_length : strlen(title);
+    snprintf(name, sizeof(name), "%.*s", (int)(length > 6 ? 5 : length), title);
+    if (length > 6) strcat(name, ".");
+    label(c, 49, 37, fitted_scale(name, 37, 2), WHITE, name);
+    compact(level, match->level);
+    snprintf(level_label, sizeof(level_label), "LV %.4s", level);
+    label(c, 49, 57, 1, MUTED, level_label);
+    static const uint16_t hp[] = {RGB(89, 143, 59), RGB(109, 157, 73), RGB(59, 101, 45)};
+    static const uint16_t mp[] = {RGB(56, 93, 159), RGB(83, 126, 202), RGB(52, 79, 136)};
+    gauge(c, 36, "HP", match->health, match->max_health, hp, signals);
+    gauge(c, 54, "MP", match->mana, match->max_mana, mp, NULL);
 }
 
 static void stat(canvas_t c, int x, int y, int width, const char *title, const char *value,
@@ -391,24 +354,26 @@ static void line(canvas_t c, int x, int y, int end_x, int end_y, uint16_t color)
     }
 }
 
+static int gpm_ceiling(const farm_minute_t *farm)
+{
+    int high = 1000;
+    for (int i = 0; i < FARM_MINUTES; ++i) {
+        if (farm[i].gpm > high) high = farm[i].gpm;
+    }
+    return ((high + 99) / 100) * 100;
+}
+
 static void farm_chart(canvas_t c, int x, int y, int width, int height,
     const farm_minute_t *farm)
 {
     if (!farm || c.bottom <= y || c.top >= y + height) {
         return;
     }
-    int max_hits = 1, low_gpm = 1000000, high_gpm = 0;
+    int max_hits = 1;
+    int ceiling = gpm_ceiling(farm);
     for (int i = 0; i < FARM_MINUTES; ++i) {
         if (farm[i].last_hits > max_hits) {
             max_hits = farm[i].last_hits;
-        }
-        if (farm[i].gpm != GSI_UNKNOWN) {
-            if (farm[i].gpm < low_gpm) {
-                low_gpm = farm[i].gpm;
-            }
-            if (farm[i].gpm > high_gpm) {
-                high_gpm = farm[i].gpm;
-            }
         }
     }
     rect(c, x, y + height - 1, width, 1, BORDER);
@@ -428,8 +393,7 @@ static void farm_chart(canvas_t c, int x, int y, int width, int height,
             continue;
         }
         int px = x + i * step + step / 2;
-        int py = y + (high_gpm == low_gpm ? height / 2 :
-            2 + (height - 5) * (high_gpm - farm[i].gpm) / (high_gpm - low_gpm));
+        int py = y + height - 3 - (height - 5) * farm[i].gpm / ceiling;
         if (previous_x >= 0) {
             line(c, previous_x, previous_y, px, py, GOLD);
         }
@@ -439,104 +403,81 @@ static void farm_chart(canvas_t c, int x, int y, int width, int height,
     }
 }
 
-static void stats(canvas_t c, const match_t *match, const farm_minute_t *farm)
-{
-    if (c.bottom <= 115 || c.top >= 145) {
-        return;
-    }
-    char gold[8], net[8], gpm[12], xpm[12], kills[8], deaths[8], assists[8], lh[8], dn[8];
-    compact(gold, match->gold);
-    compact(net, match->net_worth);
-    compact(gpm, match->gpm);
-    compact(xpm, match->xpm);
-    compact(kills, match->kills);
-    compact(deaths, match->deaths);
-    compact(assists, match->assists);
-    compact(lh, match->last_hits);
-    compact(dn, match->denies);
-    char kda[24], lh_dn[16], pace[16];
-    snprintf(kda, sizeof(kda), "%.3s/%.3s/%.3s", kills, deaths, assists);
-    snprintf(lh_dn, sizeof(lh_dn), "%.4s/%.4s", lh, dn);
-    if (match->gpm >= 10000) {
-        snprintf(gpm, sizeof(gpm), "%uK", (unsigned)match->gpm / 1000);
-    }
-    if (match->xpm >= 10000) {
-        snprintf(xpm, sizeof(xpm), "%uK", (unsigned)match->xpm / 1000);
-    }
-    snprintf(pace, sizeof(pace), "GPM%.4s XPM%.4s", gpm, xpm);
-    stat(c, 8, 115, 65, "K / D / A", kda, WHITE);
-    stat(c, 76, 115, 42, "GOLD", gold, GOLD);
-    stat(c, 121, 115, 44, "NET", net, GOLD);
-    rounded(c, 168, 115, 144, 30, SURFACE);
-    label(c, 174, 118, 1, BLUE, "LH/DN");
-    label(c, 208, 118, 1, WHITE, lh_dn);
-    label(c, 174, 134, 1, GOLD, pace);
-    farm_chart(c, 264, 119, 43, 22, farm);
-}
-
-static void gold_amount(char out[16], unsigned value)
-{
-    char digits[12];
-    int length = snprintf(digits, sizeof(digits), "%u", value);
-    char *write = out;
-    for (int i = 0; i < length; ++i) {
-        if (i && (length - i) % 3 == 0) *write++ = ',';
-        *write++ = digits[i];
-    }
-    *write = '\0';
-}
-
 static void death_panel(canvas_t c, const match_t *match)
 {
-    if (c.bottom <= 46 || c.top >= 145) {
-        return;
-    }
-    rounded(c, 8, 46, 156, 99, SURFACE);
-    rect(c, 9, 52, 2, 87, RED);
-    centered(c, 86, 54, 1, MUTED, "RESPAWN IN");
-    char seconds[12] = "--";
-    if (match->respawn >= 0) {
-        snprintf(seconds, sizeof(seconds), "%d", match->respawn);
-    }
-    int timer_scale = strlen(seconds) <= 4 ? 6 : (int)(143 / (strlen(seconds) * DISPLAY_GLYPH_ADVANCE));
-    centered(c, 86, 72, timer_scale, WHITE, seconds);
-    centered(c, 86, 129, 1, MUTED, "SECONDS");
+    if (c.bottom <= 34 || c.top >= 71) return;
+    rounded(c, 8, 34, 304, 37, SURFACE);
+    rect(c, 12, 40, 2, 25, RED);
+    label(c, 27, 49, 1, MUTED, "RESPAWN IN");
+    char seconds[12];
+    count_label(seconds, match->respawn);
+    centered(c, 190, 42, 3, WHITE, seconds);
+    label(c, 229, 49, 1, MUTED, "SECONDS");
+}
 
-    const int center = 240;
-    rounded(c, 168, 46, 144, 99, SURFACE);
-    centered(c, center, 55, 1, MUTED, "BUYBACK");
-    char price[16] = "-";
-    if (match->buyback_cost > 0) {
-        gold_amount(price, (unsigned)match->buyback_cost);
+static void buyback(canvas_t c, const match_t *match)
+{
+    if (c.bottom <= 128 || c.top >= 163) return;
+    rounded(c, 165, 128, 147, 35, SURFACE);
+    label(c, 172, 132, 1, MUTED, "BUYBACK");
+    char cost[12] = "-", detail[24];
+    if (match->buyback_cost > 0) snprintf(cost, sizeof(cost), "%u", (unsigned)match->buyback_cost);
+    snprintf(detail, sizeof(detail), "COST %s", cost);
+    label(c, 306 - (int)strlen(detail) * DISPLAY_GLYPH_ADVANCE, 132, 1, WHITE, detail);
+    bool gold_known = match->buyback_cost > 0 && match->gold >= 0;
+    int balance = gold_known ? match->gold - match->buyback_cost : 0;
+    bool cooldown = match->buyback_cooldown > 0;
+    if (gold_known && balance < 0) {
+        char need[12];
+        snprintf(need, sizeof(need), "%u", (unsigned)-balance);
+        const bool tight = cooldown && strlen(need) > 6;
+        if (!tight) label(c, 172, 147, 1, cooldown ? GOLD : RED, "NEED");
+        int scale = fitted_scale(need, tight ? 65 : cooldown ? 37 : 100, 2);
+        label(c, tight ? 172 : 200, 144 + (14 - scale * 7) / 2,
+            scale, cooldown ? GOLD : RED, need);
+    } else if (!cooldown) {
+        bool ready = gold_known && match->buyback_cooldown == 0;
+        label(c, 172, ready ? 144 : 147, ready ? 2 : 1, ready ? GREEN : MUTED,
+            ready ? "READY" : "UNKNOWN");
+    } else if (gold_known) {
+        char reserve[8];
+        compact(reserve, balance);
+        snprintf(detail, sizeof(detail), "+%s", reserve);
+        label(c, 172, 147, 1, MUTED, detail);
     }
-    char cost[27];
-    snprintf(cost, sizeof(cost), "COST %s GOLD", price);
-    centered(c, center, 128, 1, MUTED, cost);
+    if (cooldown) {
+        char time[16];
+        time_label(time, match->buyback_cooldown);
+        int scale = fitted_scale(time, 48, 2);
+        const uint16_t accent = gold_known && balance < 0 ? GOLD : RED;
+        if (strlen(time) <= 8) label(c, 241, 147, 1, accent, "CD");
+        label(c, 306 - (int)strlen(time) * DISPLAY_GLYPH_ADVANCE * scale,
+            144 + (14 - scale * 7) / 2, scale, accent, time);
+    } else if (gold_known && balance >= 0) {
+        char reserve[8];
+        compact(reserve, balance);
+        snprintf(detail, sizeof(detail), "+%s GOLD", reserve);
+        label(c, 306 - (int)strlen(detail) * DISPLAY_GLYPH_ADVANCE, 147, 1, GOLD, detail);
+    }
+}
 
-    const bool gold_known = match->buyback_cost > 0 && match->gold >= 0;
-    const bool short_gold = gold_known && match->gold < match->buyback_cost;
-    const bool on_cooldown = match->buyback_cooldown > 0;
-    char cooldown[20] = "CD ";
-    if (on_cooldown) time_label(cooldown + 3, match->buyback_cooldown);
-    const int cooldown_scale = strlen(cooldown) <= 11 ? 2 : 1;
-    if (short_gold) {
-        char amount[16], shortfall[27];
-        gold_amount(amount, (unsigned)(match->buyback_cost - match->gold));
-        snprintf(shortfall, sizeof(shortfall), "NEED %s GOLD", amount);
-        centered(c, center, on_cooldown ? 74 : 87, 1, GOLD, shortfall);
-        if (on_cooldown) centered(c, center, 94, cooldown_scale, RED, cooldown);
-    } else if (on_cooldown) {
-        centered(c, center, 82, cooldown_scale, RED, cooldown);
-    } else if (gold_known && match->buyback_cooldown == 0) {
-        centered(c, center, 82, 2, GREEN, "READY");
-    } else {
-        centered(c, center, 86, 1, MUTED, "STATUS UNKNOWN");
+static void match_economy(canvas_t c, const match_t *match)
+{
+    if (c.bottom <= 168 || c.top >= 192) return;
+    const int values[] = {match->net_worth, match->gpm, match->xpm};
+    const int centers[] = {188, 239, 289};
+    const char *const names[] = {"NET", "GPM", "XPM"};
+    for (int i = 0; i < 3; ++i) {
+        char value[8];
+        compact(value, values[i]);
+        centered(c, centers[i], 168, 1, MUTED, names[i]);
+        centered(c, centers[i], 178, fitted_scale(value, 46, 2), WHITE, value);
     }
 }
 
 static void summary(canvas_t c, const match_t *match, const match_signals_t *signals)
 {
-    header(c, match, NULL, -1);
+    summary_header(c, match);
     rounded(c, 8, 46, 304, 64, SURFACE);
     bool known = match->team != TEAM_UNKNOWN && match->winner != TEAM_UNKNOWN;
     bool win = known && match->team == match->winner;
@@ -611,14 +552,14 @@ static void skill_levels(canvas_t c, int center, int y, const action_t *action)
 }
 
 enum {
-    ACTION_ROW_HEIGHT = 40, FRAME_SIZE = 32, ICON_SIZE = FRAME_SIZE - 2,
-    SKILL_FRAME_HEIGHT = 32, ITEM_FRAME_HEIGHT = 28,
-    ITEM_ROW_Y = 188, ITEM_FRAME_INSET = 3, ITEM_FIRST_X = 40, ITEM_STEP = 34,
-    TELEPORT_X = ITEM_FIRST_X + GSI_ITEM_SLOTS * ITEM_STEP,
+    FRAME_SIZE = 32, ICON_SIZE = FRAME_SIZE - 2, SKILL_FRAME_HEIGHT = 32, ITEM_FRAME_HEIGHT = 28,
+    SKILL_Y = 81, ITEM_Y = 128, ITEM_ROW_STEP = 33, SPECIAL_X = 124,
+    TP_Y = ITEM_Y + ITEM_ROW_STEP, STRIP_Y = 199,
 };
 
-_Static_assert(TELEPORT_X + FRAME_SIZE <= 312 && ITEM_ROW_Y + ACTION_ROW_HEIGHT <= LCD_HEIGHT,
-    "The item row, including teleport, must fit on the display");
+_Static_assert(8 + (GSI_ABILITY_SLOTS - 1) * 37 + FRAME_SIZE <= 231 &&
+    SPECIAL_X + FRAME_SIZE <= 165 && TP_Y + ITEM_FRAME_HEIGHT <= STRIP_Y,
+    "The inventory and abilities must fit their regions");
 
 static void action_frame(canvas_t c, int x, int y, int height, uint16_t edge)
 {
@@ -667,76 +608,58 @@ static void action_charges(canvas_t c, int x, int y, int height, int count)
     centered(c, badge_x + width / 2, badge_y + 2, 1, WHITE, charges);
 }
 
-static void action_row(canvas_t c, int y, const action_t *actions, int count, bool items,
-    const uint8_t *glow, const int *item_clock)
+static void action_slots(canvas_t c, const action_t *actions, int count, bool items,
+    const uint8_t *glow, uint8_t locks)
 {
-    if (c.bottom <= y || c.top >= y + ACTION_ROW_HEIGHT) {
-        return;
-    }
-    rounded(c, 8, y, 304, ACTION_ROW_HEIGHT, SURFACE);
-    if (items) {
-        label(c, 9, y + 14, 1, WHITE, "ITEMS");
-    } else {
-        label(c, 14, y + 12, 1, WHITE, "SKILLS");
-        label(c, 14, y + 23, 1, MUTED, "COOLDOWN");
-    }
-    const int step = items ? ITEM_STEP : 246 / count;
-    const int first_x = items ? ITEM_FIRST_X : 63 + (step - FRAME_SIZE) / 2;
-    const int frame_y = y + (items ? ITEM_FRAME_INSET : 1);
-    const int frame_height = items ? ITEM_FRAME_HEIGHT : SKILL_FRAME_HEIGHT;
+    const int height = items ? ITEM_FRAME_HEIGHT : SKILL_FRAME_HEIGHT;
+    if (items ? (c.bottom <= ITEM_Y || c.top >= TP_Y + height) :
+        (c.bottom <= SKILL_Y || c.top >= 122)) return;
     for (int i = 0; i < count; ++i) {
-        int frame_x = first_x + i * step;
-        int center = frame_x + FRAME_SIZE / 2;
-        const action_t *action = actions + i;
-        bool neutral = items && i == count - 1;
-        bool cooldown = action->cooldown > 0;
-        bool unlearned = action->level == 0;
-        // can_cast can drop during another spell's cast animation. The
-        // ability frame represents this slot's own cooldown and level.
-        bool skill_ready = !items && action->level > 0 && !action->passive && action->cooldown == 0;
-        uint16_t edge = action->ultimate ? GOLD : neutral ? BLUE : skill_ready ? GREEN : BORDER;
-        if (glow && glow[i]) {
-            edge = mix_color(items ? GREEN : edge, WHITE, glow[i]);
-        }
-        action_frame(c, frame_x, frame_y, frame_height, edge);
+        bool neutral = items && i == GSI_ITEM_SLOTS - 1;
+        int x = neutral ? SPECIAL_X : items ? 8 + i % 3 * 36 : 8 + i * 37;
+        int y = neutral ? ITEM_Y : items ? ITEM_Y + i / 3 * ITEM_ROW_STEP : SKILL_Y;
+        if (c.bottom <= y || c.top >= y + height + (items ? 0 : 8)) continue;
+        int center = x + FRAME_SIZE / 2;
+        const action_t *action = &actions[i];
         if (!action->name[0]) {
-            centered(c, center, frame_y + (frame_height - DISPLAY_GLYPH_HEIGHT) / 2, 1, MUTED,
-                neutral ? "N" : "-");
+            rect(c, x + 12, y + height / 2, 8, 1, neutral ? BLUE : BORDER);
             continue;
         }
 
-        if (!action_icon(c, frame_x, frame_y, frame_height, action->icon, cooldown || unlearned)) {
+        bool cooldown = action->cooldown > 0;
+        bool unlearned = action->level == 0;
+        // can_cast can drop during another spell's cast animation.
+        bool locked = (locks & (1u << i)) != 0;
+        bool ready = !locked && !unlearned && !action->passive && action->cooldown == 0 &&
+            (items ? action->can_cast == 1 : action->level > 0);
+        uint16_t edge = action->ultimate ? GOLD : neutral ? BLUE : ready ? GREEN : BORDER;
+        if (glow && glow[i]) edge = mix_color(items ? GREEN : edge, WHITE, glow[i]);
+        action_frame(c, x, y, height, edge);
+        if (!action_icon(c, x, y, height, action->icon, cooldown || unlearned)) {
             char first[5], rest[5];
             snprintf(first, sizeof(first), "%.4s", action->name);
-            snprintf(rest, sizeof(rest), "%.4s", action->name + (strlen(action->name) > 4 ? 4 : strlen(action->name)));
-            centered(c, center, y + (cooldown || unlearned ? 3 : 9), 1, WHITE, first);
-            if (rest[0] && !cooldown && !unlearned) {
-                centered(c, center, y + 20, 1, WHITE, rest);
-            }
+            snprintf(rest, sizeof(rest), "%.4s", action->name + strlen(first));
+            centered(c, center, y + (cooldown || unlearned ? 2 : 6), 1, WHITE, first);
+            if (rest[0] && !cooldown && !unlearned) centered(c, center, y + 16, 1, WHITE, rest);
         }
-
-        if (cooldown || unlearned) {
-            action_status(c, frame_x, frame_y, frame_height, "LV 0", unlearned ? 0 : action->cooldown);
+        if (cooldown || unlearned || locked) {
+            action_status(c, x, y, height, locked ? "LOCK" : "LV 0",
+                cooldown && !unlearned ? action->cooldown : 0);
         } else if (action->charges > 0) {
-            action_charges(c, frame_x, frame_y, frame_height, action->charges);
+            action_charges(c, x, y, height, action->charges);
         }
-
-        if (items && !cooldown && !unlearned && action->can_cast == 1) {
-            rect(c, center - 9, frame_y + frame_height - 1, 18, 1, GREEN);
-        } else if (!items) {
-            skill_levels(c, center, y + 35, action);
+        if (!items) {
+            skill_levels(c, center, y + 34, action);
         }
-        if (items && !neutral && item_clock && item_clock[i] != GSI_UNKNOWN) {
-            char time[16];
-            time_label(time, item_clock[i]);
-            centered(c, center, y + 33, 1, MUTED, time);
+        if (ready) {
+            rect(c, center - 9, y + height - 1, 18, 1, GREEN);
         }
     }
 }
 
-static void teleport_slot(canvas_t c, const match_t *match, uint8_t glow)
+static void teleport_slot(canvas_t c, const match_t *match, uint8_t glow, bool locked)
 {
-    if (c.bottom <= ITEM_ROW_Y || c.top >= ITEM_ROW_Y + ACTION_ROW_HEIGHT) {
+    if (c.bottom <= TP_Y || c.top >= TP_Y + ITEM_FRAME_HEIGHT) {
         return;
     }
     const action_t *tp = &match->teleport;
@@ -744,71 +667,192 @@ static void teleport_slot(canvas_t c, const match_t *match, uint8_t glow)
     key_action_t action = match_teleport_state(match);
     bool ready = action.state == KEY_READY;
     int seconds = present && tp->cooldown > 0 ? tp->cooldown : 0;
-    int y = ITEM_ROW_Y + ITEM_FRAME_INSET;
-    int center = TELEPORT_X + FRAME_SIZE / 2;
+    int y = TP_Y;
+    int center = SPECIAL_X + FRAME_SIZE / 2;
     uint16_t edge = ready ? mix_color(GREEN, WHITE, glow) : seconds > 0 ? GOLD : BORDER;
-    action_frame(c, TELEPORT_X, y, ITEM_FRAME_HEIGHT, edge);
-    if (!action_icon(c, TELEPORT_X, y, ITEM_FRAME_HEIGHT, present ? tp->icon : icon_id("item_tpscroll"),
+    action_frame(c, SPECIAL_X, y, ITEM_FRAME_HEIGHT, edge);
+    if (!action_icon(c, SPECIAL_X, y, ITEM_FRAME_HEIGHT, present ? tp->icon : icon_id("item_tpscroll"),
         action.state == KEY_EMPTY || seconds > 0)) {
         centered(c, center, y + 3, 1, MUTED, "TP");
     }
     if (!ready) {
-        action_status(c, TELEPORT_X, y, ITEM_FRAME_HEIGHT, action.state == KEY_EMPTY ? "EMPTY" :
-            action.state == KEY_BLOCKED ? "LOCK" : "--", seconds);
+        action_status(c, SPECIAL_X, y, ITEM_FRAME_HEIGHT, action.state == KEY_EMPTY ? "EMPTY" :
+            locked && action.state == KEY_BLOCKED ? "LOCK" : "--", seconds);
     } else if (tp->charges > 0) {
-        action_charges(c, TELEPORT_X, y, ITEM_FRAME_HEIGHT, tp->charges);
+        action_charges(c, SPECIAL_X, y, ITEM_FRAME_HEIGHT, tp->charges);
     }
-    centered(c, center, ITEM_ROW_Y + 33, 1, WHITE, "TP");
+    if (ready) rect(c, center - 9, y + ITEM_FRAME_HEIGHT - 1, 18, 1, GREEN);
 }
 
-static void important_cooldowns(canvas_t c, const match_t *match, const match_signals_t *signals)
+static void farm_stats(canvas_t c, const match_t *match, const match_signals_t *signals)
 {
-    if (c.bottom <= 228) {
-        return;
+    if (c.bottom <= 81 || c.top >= 122) return;
+    rect(c, 231, 83, 1, 32, BORDER);
+    char last_hits[8], denies[8], text[24];
+    compact(last_hits, match->last_hits);
+    compact(denies, match->denies);
+    snprintf(text, sizeof(text), "%.5s / %.5s", last_hits, denies);
+    centered(c, 272, 83, 1, MUTED, "LH / DN");
+    centered(c, 272, 93, 1, WHITE, text);
+    int total = 0;
+    if (signals) {
+        for (int i = 0; i < FARM_MINUTES; ++i) {
+            if (signals->farm[i].last_hits < 0) {
+                return;
+            }
+            total += signals->farm[i].last_hits;
+        }
+        compact(last_hits, total);
+        snprintf(text, sizeof(text), "+%.5s LH/5M", last_hits);
+        centered(c, 272, 106, 1, MUTED, text);
     }
-    rect(c, 12, 228, 296, 1, BORDER);
-    bool buyback = signals && signals->buyback_ready_hint;
-    bool empty_tp = signals && signals->teleport_empty_hint;
-    bool respawn = signals && signals->respawn_hint && !signals->low_hp;
-    if (!respawn && (buyback || empty_tp)) {
-        if (buyback) centered(c, empty_tp ? 86 : 160, 232, 1, GREEN, "BUYBACK READY");
-        if (empty_tp) centered(c, buyback ? 234 : 160, 232, 1, GOLD, "NO TP SCROLLS");
-        return;
+}
+
+static void live_farm_chart(canvas_t c, const match_t *match, const farm_minute_t *farm)
+{
+    char trend[24] = "GPM / LAST 5M";
+    if (farm && farm[0].gpm >= 0 && farm[FARM_MINUTES - 1].gpm >= 0) {
+        int change = farm[FARM_MINUTES - 1].gpm - farm[0].gpm;
+        if (change >= -99999 && change <= 99999) snprintf(trend, sizeof(trend), "GPM %+d / 5M", change);
     }
+    label(c, 8, 207, 1, MUTED, trend);
     key_action_t actions[KEY_ACTION_COUNT];
     match_key_actions(match, actions);
-    const char *const names[] = {"ULT", "BKB", "BLINK", "TP"};
-    const char *const labels[] = {
-        [KEY_UNKNOWN] = "?", [KEY_ABSENT] = "-", [KEY_UNLEARNED] = "LV0",
-        [KEY_EMPTY] = "EMPTY", [KEY_BLOCKED] = "BLOCKED", [KEY_READY] = "READY",
-        [KEY_BAG] = "BAG", [KEY_STASH] = "STASH",
-    };
-    const int order[] = {KEY_TP, KEY_BKB, KEY_ULT};
-    const int count = respawn ? 4 : 3;
-    const int width = 296 / count;
-    if (respawn) centered(c, 12 + width / 2, 232, 1, BLUE, "RESPAWN");
-    for (int i = respawn ? 1 : 0; i < count; ++i) {
-        char seconds[8];
-        const int key = respawn ? order[i - 1] : i;
-        const key_action_t action = actions[key];
-        const char *state = labels[action.state];
-        uint16_t color = MUTED;
-        if (action.state == KEY_COOLDOWN) {
-            if (action.seconds > 9999) {
-                strcpy(seconds, "9999+S");
-            } else {
-                snprintf(seconds, sizeof(seconds), "%uS", (unsigned)action.seconds);
-            }
-            state = seconds;
-            color = GOLD;
-        } else if (action.state == KEY_READY) {
-            color = GREEN;
-        } else if (action.state == KEY_BLOCKED) {
-            color = RED;
+    const char *const storage[] = {"BAG", "STASH"};
+    for (int key = KEY_BKB; key <= KEY_BLINK; ++key) {
+        key_state_t state = actions[key].state;
+        if (state == KEY_BAG || state == KEY_STASH) {
+            char value[16];
+            snprintf(value, sizeof(value), "%s %s", key == KEY_BKB ? "BKB" : "BLINK", storage[state - KEY_BAG]);
+            label(c, 8, 217 + 9 * (key - KEY_BKB), 1, GOLD, value);
         }
-        char text[16];
-        snprintf(text, sizeof(text), "%s %s", names[key], state);
-        centered(c, 12 + width * i + width / 2, 232, 1, color, text);
+    }
+    if (!farm) return;
+    int ceiling = gpm_ceiling(farm);
+    for (int i = 0; i < FARM_MINUTES; ++i) {
+        if (farm[i].gpm < 0) continue;
+        int x = 113 + 40 * i;
+        int height = 1 + farm[i].gpm * 16 / ceiling;
+        if (i == FARM_MINUTES - 1) {
+            if (height < 3) height = 3;
+            rect(c, x, 223 - height, 27, 1, BLUE);
+            rect(c, x, 222, 27, 1, BLUE);
+            rect(c, x, 223 - height, 1, height, BLUE);
+            rect(c, x + 26, 223 - height, 1, height, BLUE);
+        } else {
+            rect(c, x, 223 - height, 27, height, RGB(76, 113, 149));
+        }
+        char value[8];
+        compact(value, farm[i].gpm);
+        centered(c, x + 13, 226, 1, WHITE, value);
+    }
+}
+
+static void event_item_details(canvas_t c, const match_notice_t *notice)
+{
+    label(c, 22, 211, 1, GOLD, "NEW ITEM");
+    for (int i = 0; i < 2 && notice->items[i].icon; ++i) {
+        const notice_item_t *item = &notice->items[i];
+        int x = 98 + 84 * i;
+        icon_t icon;
+        if (icon_find(item->icon, &icon)) small_sprite(c, x, 206, 20, 17, &icon);
+        char clock[16];
+        time_label(clock, item->clock);
+        label(c, x + 24, 211, 1, WHITE, clock);
+    }
+    if (notice->value > 2) {
+        char extra[8], value[12];
+        compact(extra, notice->value - 2);
+        snprintf(value, sizeof(value), "+%s", extra);
+        label(c, 267, 211, 1, MUTED, value);
+    }
+}
+
+static void fight_text(char text[48], fight_delta_t fight)
+{
+    const int counts[] = {fight.kills, fight.deaths, fight.assists};
+    const char *const names[] = {"KILL", "DEATH", "ASSIST"};
+    size_t used = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (!counts[i]) continue;
+        char count[8];
+        count_label(count, counts[i]);
+        used += (size_t)snprintf(text + used, 48 - used, "%s+%s %s%s", used ? " / " : "",
+            count, names[i], counts[i] == 1 ? "" : "S");
+    }
+}
+
+static void prep_value(char out[10], key_action_t action)
+{
+    if (action.state == KEY_COOLDOWN) {
+        snprintf(out, 10, "%uS", (unsigned)(action.seconds > 9999 ? 9999 : action.seconds));
+        return;
+    }
+    const char *value = action.state == KEY_READY ? "READY" : action.state == KEY_BLOCKED ? "LOCK" :
+        action.state == KEY_EMPTY ? "EMPTY" : action.state == KEY_UNLEARNED ? "LV 0" : "-";
+    strcpy(out, value);
+}
+
+static void match_strip(canvas_t c, screen_t screen, const match_t *match,
+    const dashboard_link_t *link, const match_signals_t *signals)
+{
+    if (c.bottom <= STRIP_Y) return;
+    const char *status = NULL;
+    const match_notice_t *notice = NULL;
+    char text[48];
+    uint16_t color = GOLD;
+    bool both = false;
+    if (screen == SCREEN_LAST_FRAME) {
+        snprintf(text, sizeof(text), "GSI STALE / %dS", link->packet_age);
+        status = text;
+    } else if (match->paused) {
+        status = "PAUSED";
+    } else if (match->phase == MATCH_PRE_GAME) {
+        status = "PRE GAME";
+        color = MUTED;
+    } else if (signals && (signals->buyback_ready_hint || signals->teleport_empty_hint)) {
+        both = signals->buyback_ready_hint && signals->teleport_empty_hint;
+        status = signals->buyback_ready_hint ? "BUYBACK READY" : "NO TP SCROLLS";
+        color = signals->buyback_ready_hint ? GREEN : GOLD;
+    } else if (signals && signals->respawn_hint && !signals->low_hp) {
+        status = "RESPAWNED";
+        color = BLUE;
+    } else if (signals && (signals->fight.kills || signals->fight.deaths || signals->fight.assists)) {
+        fight_text(text, signals->fight);
+        status = text;
+        color = signals->fight.deaths ? RED : GREEN;
+    } else if (signals && signals->notice.kind != NOTICE_NONE && signals->notice.kind != NOTICE_LOW_HP) {
+        notice = &signals->notice;
+        color = notice_text(notice, text);
+        status = text;
+    }
+    if (!status) {
+        rect(c, 8, STRIP_Y, 304, 1, BORDER);
+        live_farm_chart(c, match, signals ? signals->farm : NULL);
+        return;
+    }
+    rounded(c, 8, STRIP_Y, 304, 33, SURFACE);
+    rect(c, 14, 205, 2, 21, color);
+    if (match->phase == MATCH_PRE_GAME && screen == SCREEN_MATCH && !match->paused) {
+        key_action_t actions[KEY_ACTION_COUNT];
+        match_key_actions(match, actions);
+        char tp[10], ult[10], detail[46];
+        prep_value(tp, actions[KEY_TP]);
+        prep_value(ult, actions[KEY_ULT]);
+        bool known = match->buyback_cost > 0 && match->gold >= 0 && match->buyback_cooldown >= 0;
+        const char *bb = !known ? "-" : match->buyback_cooldown > 0 ? "CD" :
+            match->gold < match->buyback_cost ? "NEED GOLD" : "READY";
+        label(c, 22, 205, 1, MUTED, "PRE GAME");
+        snprintf(detail, sizeof(detail), "TP %s / ULT %s / BB %s", tp, ult, bb);
+        label(c, 22, 218, 1, WHITE, detail);
+    } else if (both) {
+        label(c, 22, 212, 1, GREEN, status);
+        label(c, 176, 212, 1, GOLD, "NO TP SCROLLS");
+    } else if (notice && notice->kind == NOTICE_ITEM && notice->items[0].icon) {
+        event_item_details(c, notice);
+    } else {
+        int scale = fitted_scale(status, 280, 2);
+        label(c, 22, STRIP_Y + (33 - 7 * scale) / 2, scale, color, status);
     }
 }
 
@@ -945,20 +989,20 @@ esp_err_t dashboard_draw(screen_t screen, const dashboard_link_t *link, const ma
             summary(canvas, match, signals);
         } else if ((screen == SCREEN_MATCH || screen == SCREEN_LAST_FRAME) &&
             (match->phase == MATCH_PRE_GAME || match->phase == MATCH_LIVE)) {
-            header(canvas, match, signals ? &signals->notice : NULL,
-                screen == SCREEN_LAST_FRAME ? link->packet_age : -1);
-            if (match->phase == MATCH_LIVE && match->alive == 0) {
-                death_panel(canvas, match);
-            } else {
-                hero_panel(canvas, match, signals);
-                stats(canvas, match, signals ? signals->farm : NULL);
-            }
-            action_row(canvas, 147, match->abilities, GSI_ABILITY_SLOTS, false,
-                signals ? signals->ability_glow : NULL, NULL);
-            action_row(canvas, ITEM_ROW_Y, match->items, GSI_ITEM_SLOTS, true,
-                signals ? signals->item_glow : NULL, signals ? signals->item_clock : NULL);
-            teleport_slot(canvas, match, signals ? signals->teleport_glow : 0);
-            important_cooldowns(canvas, match, signals);
+            match_header(canvas, match);
+            if (match->phase == MATCH_LIVE && match->alive == 0) death_panel(canvas, match);
+            else hero_panel(canvas, match, signals);
+            action_slots(canvas, match->abilities, GSI_ABILITY_SLOTS, false,
+                signals ? signals->ability_glow : NULL, signals ? signals->skill_locks : 0);
+            farm_stats(canvas, match, signals);
+            rect(canvas, 8, 122, 304, 1, BORDER);
+            action_slots(canvas, match->items, GSI_ITEM_SLOTS, true,
+                signals ? signals->item_glow : NULL, signals ? signals->item_locks : 0);
+            rect(canvas, 117, 128, 1, 61, BORDER);
+            teleport_slot(canvas, match, signals ? signals->teleport_glow : 0, signals && signals->teleport_lock);
+            buyback(canvas, match);
+            match_economy(canvas, match);
+            match_strip(canvas, screen, match, link, signals);
         } else if (screen != SCREEN_BLANK) {
             waiting(canvas, screen, link, match);
         }

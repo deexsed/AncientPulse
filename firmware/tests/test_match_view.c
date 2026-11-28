@@ -68,11 +68,14 @@ static int test_notices_and_items(void)
     CHECK(view.notices.low_hp_at == 1500000);
 
     match_view_tick(&view, 3500000);
-    CHECK(view.notices.active.notice.kind == NOTICE_KILL);
-    match_view_tick(&view, 5250000);
+    CHECK(match_view_signals(&view, 3500000).fight.kills == 1);
+    CHECK(match_view_signals(&view, 3500000).fight.assists == 2);
     CHECK(view.notices.active.notice.kind == NOTICE_LEVEL && view.notices.active.notice.value == 8);
+    CHECK(!match_view_signals(&view, 3900000).fight.kills);
+    match_view_tick(&view, 5250000);
+    CHECK(view.notices.active.notice.kind == NOTICE_NONE);
     match_view_tick(&view, 7000000);
-    CHECK(view.notices.active.notice.kind == NOTICE_ASSIST && view.notices.active.notice.value == 2);
+    CHECK(view.notices.active.notice.kind == NOTICE_NONE);
 
     match.health = 350;
     match_view_accept(&view, &match, 7100000);
@@ -83,7 +86,7 @@ static int test_notices_and_items(void)
     match_view_accept(&view, &match, 7300000);
     match.health = 243;
     match_view_accept(&view, &match, 7400000);
-    CHECK(view.notices.low_hp_at == 7400000 && view.notices.active.notice.kind == NOTICE_ASSIST);
+    CHECK(view.notices.low_hp_at == 7400000 && view.notices.active.notice.kind == NOTICE_NONE);
 
     match.health = 500;
     match.kills += 3;
@@ -145,7 +148,43 @@ static int test_key_actions_and_priority(void)
     match.alive = 0;
     match_view_accept(&view, &match, 1600000);
     match_view_tick(&view, 1600000);
-    CHECK(view.notices.active.notice.kind == NOTICE_DEATH && !match_view_signals(&view, 1600000).low_hp);
+    const match_signals_t recap = match_view_signals(&view, 1600000);
+    CHECK(recap.fight.deaths == 1 && recap.fight.assists == 2 && !recap.low_hp);
+    return 0;
+}
+
+static int test_lock_and_pause(void)
+{
+    match_view_t view;
+    match_view_init(&view);
+    match_t match = {
+        .phase = MATCH_LIVE, .match_id = 100, .alive = 1, .clock = 102,
+        .buyback_cooldown = 84,
+    };
+    match.abilities[0] = (action_t){.icon = 1, .level = 1, .can_cast = 1};
+    match.items[0] = (action_t){.icon = 2, .level = GSI_UNKNOWN, .can_cast = 1};
+    match.teleport = (action_t){.icon = 3, .level = GSI_UNKNOWN, .charges = 2, .can_cast = 1};
+    match_view_accept(&view, &match, 1000000);
+    match.abilities[0].can_cast = match.items[0].can_cast = match.teleport.can_cast = 0;
+    match_view_accept(&view, &match, 1500000);
+    match_signals_t signals = match_view_signals(&view, 1500000);
+    CHECK(!signals.skill_locks && !signals.item_locks && !signals.teleport_lock);
+    match_view_accept(&view, &match, 2000000);
+    signals = match_view_signals(&view, 2000000);
+    CHECK(signals.skill_locks == 1 && signals.item_locks == 1 && signals.teleport_lock);
+    match.items[0].icon = 4;
+    match.abilities[0].cooldown = 7;
+    match_view_accept(&view, &match, 2500000);
+    signals = match_view_signals(&view, 2500000);
+    CHECK(!signals.skill_locks && !signals.item_locks);
+    match.clock = 104;
+    match.abilities[0].cooldown = 5;
+    match.buyback_cooldown = 82;
+    match.paused = true;
+    match_view_hold_pause(&view, &match, 3000000);
+    CHECK(match.clock == 102 && match.abilities[0].cooldown == 7 && match.buyback_cooldown == 84);
+    match_view_accept(&view, &match, 3000000);
+    CHECK(!match_view_signals(&view, 3000000).teleport_lock);
     return 0;
 }
 
@@ -266,6 +305,29 @@ static int test_trail_storage_and_comparison(void)
     return 0;
 }
 
+static int test_farm_feed_gap(void)
+{
+    match_view_t view;
+    match_view_init(&view);
+    match_t match = {.phase = MATCH_LIVE, .match_id = 100, .clock = 60, .gpm = 485, .last_hits = 10};
+    match_view_accept(&view, &match, 1000000);
+    match.clock = 61;
+    match.last_hits = 12;
+    match_view_accept(&view, &match, 2000000);
+    match.clock = 180;
+    match.last_hits = 32;
+    match.gpm = 521;
+    match_view_accept(&view, &match, 10000000);
+    CHECK(view.farm[2].gpm == 485 && view.farm[2].last_hits == 2);
+    CHECK(view.farm[3].gpm == GSI_UNKNOWN && view.farm[3].last_hits == GSI_UNKNOWN);
+    CHECK(view.farm[4].gpm == 521 && view.farm[4].last_hits == GSI_UNKNOWN);
+    match.clock = 181;
+    match.last_hits = 33;
+    match_view_accept(&view, &match, 11000000);
+    CHECK(view.farm[4].last_hits == 1);
+    return 0;
+}
+
 int main(void)
 {
     match_view_t view;
@@ -347,5 +409,5 @@ int main(void)
     CHECK(match_view_last_summary(&view) == NULL);
     CHECK(view.farm[3].gpm == GSI_UNKNOWN && view.farm[4].last_hits == GSI_UNKNOWN);
     return test_notices_and_items() || test_key_actions_and_priority() ||
-        test_context_hints() || test_trail_storage_and_comparison();
+        test_context_hints() || test_trail_storage_and_comparison() || test_farm_feed_gap() || test_lock_and_pause();
 }

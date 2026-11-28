@@ -5,6 +5,54 @@
 static const int64_t NOTICE_US = INT64_C(1750000);
 static const int64_t NOTICE_TTL_US = INT64_C(6500000);
 
+static bool combat_notice(notice_kind_t kind)
+{
+    return kind == NOTICE_KILL || kind == NOTICE_DEATH || kind == NOTICE_ASSIST;
+}
+
+static int combined_count(int before, int added)
+{
+    int64_t total = (int64_t)before + added;
+    return total > 999999 ? 999999 : (int)total;
+}
+
+static int delta(const match_notices_t *state, notice_kind_t kind, int before, int after)
+{
+    return (state->enabled & (UINT32_C(1) << kind)) && before >= 0 && after > before ? after - before : 0;
+}
+
+static bool accept_fight(match_notices_t *state, const match_t *previous, const match_t *current, int64_t now)
+{
+    const fight_delta_t change = {
+        delta(state, NOTICE_KILL, previous->kills, current->kills),
+        delta(state, NOTICE_DEATH, previous->deaths, current->deaths),
+        delta(state, NOTICE_ASSIST, previous->assists, current->assists),
+    };
+    if (!change.kills && !change.deaths && !change.assists) return false;
+    if (!state->fight_started || now - state->fight_started >= INT64_C(3000000)) {
+        state->fight_started = now;
+        state->fight_until = 0;
+        state->fight = (fight_delta_t){0};
+    }
+    state->fight.kills = combined_count(state->fight.kills, change.kills);
+    state->fight.deaths = combined_count(state->fight.deaths, change.deaths);
+    state->fight.assists = combined_count(state->fight.assists, change.assists);
+    const int kinds = !!state->fight.kills + !!state->fight.deaths + !!state->fight.assists;
+    if (kinds < 2) return false;
+
+    state->fight_until = now + INT64_C(2400000);
+    if (combat_notice(state->active.notice.kind)) {
+        state->active = (notice_entry_t){0};
+        state->active_until = now;
+    }
+    int kept = 0;
+    for (int i = 0; i < state->count; ++i) {
+        if (!combat_notice(state->queue[i].notice.kind)) state->queue[kept++] = state->queue[i];
+    }
+    state->count = kept;
+    return true;
+}
+
 static void append_item(match_notice_t *notice, notice_item_t item)
 {
     notice->items[1] = notice->items[0];
@@ -16,8 +64,7 @@ static void merge(match_notice_t *pending, const match_notice_t *entry)
     if (entry->kind == NOTICE_LEVEL) {
         pending->value = entry->value;
     } else {
-        const int64_t total = (int64_t)pending->value + entry->value;
-        pending->value = (int)(total > 999999 ? 999999 : total);
+        pending->value = combined_count(pending->value, entry->value);
         if (entry->kind == NOTICE_ITEM) {
             if (entry->items[1].icon) append_item(pending, entry->items[1]);
             if (entry->items[0].icon) append_item(pending, entry->items[0]);
@@ -134,7 +181,7 @@ static void positive_delta(match_notices_t *state, notice_kind_t kind, int befor
 }
 
 void match_notices_accept(match_notices_t *state, const match_t *previous,
-    const match_t *current, bool continuous, const int *previous_slots, int64_t now)
+    const match_t *current, bool continuous, bool group_combat, const int *previous_slots, int64_t now)
 {
     if (!continuous) {
         *state = (match_notices_t){.enabled = state->enabled, .hp_threshold = state->hp_threshold};
@@ -143,9 +190,16 @@ void match_notices_accept(match_notices_t *state, const match_t *previous,
     }
     low_hp(state, current, previous->alive == 1 && previous->max_health > 0 && previous->health >= 0, now);
     positive_delta(state, NOTICE_LEVEL, previous->level, current->level, now);
-    positive_delta(state, NOTICE_KILL, previous->kills, current->kills, now);
-    positive_delta(state, NOTICE_DEATH, previous->deaths, current->deaths, now);
-    positive_delta(state, NOTICE_ASSIST, previous->assists, current->assists, now);
+    if (!group_combat) {
+        state->fight_started = 0;
+        state->fight_until = 0;
+        state->fight = (fight_delta_t){0};
+    }
+    if (!group_combat || !accept_fight(state, previous, current, now)) {
+        positive_delta(state, NOTICE_KILL, previous->kills, current->kills, now);
+        positive_delta(state, NOTICE_DEATH, previous->deaths, current->deaths, now);
+        positive_delta(state, NOTICE_ASSIST, previous->assists, current->assists, now);
+    }
     new_items(state, current, previous_slots, now);
     // A death can interrupt a routine banner. HP and ready pulses are drawn independently.
     if (state->count && state->queue[0].notice.kind == NOTICE_DEATH &&

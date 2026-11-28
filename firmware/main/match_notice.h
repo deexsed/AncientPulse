@@ -30,15 +30,19 @@ typedef struct {
 
 enum { MATCH_NOTICE_CAPACITY = 6 };
 
+typedef struct { int kills, deaths, assists; } fight_delta_t;
+
 typedef struct {
     notice_entry_t queue[MATCH_NOTICE_CAPACITY], active;
     int count;
     int64_t active_until, low_hp_at;
+    int64_t fight_started, fight_until;
+    fight_delta_t fight;
     bool low_hp_latched;
     uint8_t hp_threshold;
     uint32_t enabled;
 } match_notices_t;
 
 void match_notices_accept(match_notices_t *state, const match_t *previous,
-    const match_t *current, bool continuous, const int *previous_slots, int64_t now);
+    const match_t *current, bool continuous, bool group_combat, const int *previous_slots, int64_t now);
 void match_notices_tick(match_notices_t *state, int64_t now);
