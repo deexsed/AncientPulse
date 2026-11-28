@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net_worth.h"
+
 #include <QDateTime>
 #include <QJsonObject>
 #include <QList>
@@ -9,7 +11,7 @@
 class MatchHistory
 {
 public:
-    struct NetWorth { int gold = -1; bool estimated = false; };
+    using NetWorth = NetWorthEstimator::Value;
     struct Match { QString id, hero, result, kda; int duration, gpm; NetWorth net; QDateTime updated; };
     struct Event { int clock; QString kind, detail; };
     explicit MatchHistory(const QString &path);
@@ -26,12 +28,15 @@ public:
 
 private:
     void event(const QString &matchId, int clock, const QString &kind, const QString &detail);
+    void loadNetWorth(const QString &matchId, const QString &hero);
+    void saveNetWorth(const QString &matchId, const QString &hero);
     QString connection_, lastId_;
     QSqlDatabase database_;
     QJsonObject previous_;
     QList<Event> live_;
     QMap<QString, int> itemsSeen_;
-    QMap<QString, int> observedPrices_;
+    NetWorthEstimator estimator_;
+    QString economyHero_;
     NetWorth netWorth_;
     qint64 lastPacket_ = 0, lastWrite_ = 0;
     int generation_ = 0, healthThreshold_ = 25;

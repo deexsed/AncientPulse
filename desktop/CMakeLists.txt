@@ -11,7 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 qt_add_executable(GSIstatTracker WIN32
     src/main.cpp src/tracker_session.cpp src/gsi_server.cpp src/device_link.cpp
-    src/steam_config.cpp src/match_history.cpp src/atlas_images.cpp src/loadout_model.cpp
+    src/steam_config.cpp src/match_history.cpp src/net_worth.cpp src/atlas_images.cpp src/loadout_model.cpp
     src/pixel_text.cpp src/pixel_text.h ../protocol/icon_atlas.c ../protocol/display_glyphs.c
 )
 if(WIN32)
@@ -45,14 +45,15 @@ qt_add_resources(GSIstatTracker "templates"
 include(CTest)
 if(BUILD_TESTING)
     qt_add_executable(tracker_desktop_tests
-        tests/tracker_desktop_tests.cpp src/gsi_server.cpp src/match_history.cpp ../protocol/icon_atlas.c
+        tests/tracker_desktop_tests.cpp src/gsi_server.cpp src/match_history.cpp src/net_worth.cpp ../protocol/icon_atlas.c
     )
     target_include_directories(tracker_desktop_tests PRIVATE src ../protocol)
     target_link_libraries(tracker_desktop_tests PRIVATE Qt6::Network Qt6::Sql)
     add_test(NAME tracker_desktop COMMAND tracker_desktop_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/../protocol/fixtures/match.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/../firmware/main/dota_icons.bin")
-    add_test(NAME desktop_net_worth COMMAND tracker_desktop_tests --economy-only)
+    add_test(NAME desktop_net_worth COMMAND tracker_desktop_tests --economy-only
+        "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
 
     qt_add_executable(pixel_text_tests
         tests/pixel_text_tests.cpp src/pixel_text.cpp src/pixel_text.h ../protocol/display_glyphs.c)

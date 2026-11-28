@@ -1,13 +1,12 @@
 #include "match_history.h"
 
+#include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
-#include <QSet>
 #include <QSqlQuery>
 #include <QStringList>
 #include <QUuid>
 #include <QVariant>
-#include <limits>
 
 namespace {
 QVariant stat(const QJsonObject &object, const QString &key)
@@ -15,31 +14,15 @@ QVariant stat(const QJsonObject &object, const QString &key)
     return object.value(key).isDouble() ? QVariant(object.value(key).toInt()) : QVariant(QMetaType::fromType<int>());
 }
 
-bool stackableConsumable(const QString &name)
-{
-    static const QSet<QString> items{
-        "tpscroll", "tango", "tango_single", "flask", "clarity", "enchanted_mango", "faerie_fire",
-        "smoke_of_deceit", "dust", "ward_observer", "ward_sentry", "blood_grenade"
-    };
-    return items.contains(name);
-}
-
-QMap<QString, int> inventory(const QJsonObject &items, bool countConsumableUnits = false)
+QMap<QString, int> inventory(const QJsonObject &items)
 {
     QMap<QString, int> counts;
     static const QRegularExpression slot("^(slot|stash|teleport)\\d+$");
     for (auto it = items.begin(); it != items.end(); ++it) {
-        if (!slot.match(it.key()).hasMatch()) continue;
-        const auto item = it.value().toObject();
-        const auto name = item.value("name").toString();
-        if (!name.startsWith("item_") || name.size() == 5 || name == "item_empty") continue;
-        const auto key = name.sliced(5);
-        int units = 1;
-        if (countConsumableUnits && stackableConsumable(key)) {
-            const int charges = item.value("item_charges").toInt(item.value("charges").toInt(1));
-            if (charges >= 0 && charges <= 999) units = charges;
+        const QString name = it.value().toObject().value("name").toString();
+        if (slot.match(it.key()).hasMatch() && name.startsWith("item_") && name.size() > 5 && name != "item_empty") {
+            ++counts[name.sliced(5)];
         }
-        counts[key] += units;
     }
     return counts;
 }
@@ -55,63 +38,6 @@ QStringList observedSlots(const QJsonObject &items)
     }
     observed.sort();
     return observed;
-}
-
-void observePrice(QMap<QString, int> &prices, const QJsonObject &before, const QJsonObject &after)
-{
-    const auto oldPlayer = before.value("player").toObject(), player = after.value("player").toObject();
-    const int oldGold = oldPlayer.value("gold").toInt(-1), gold = player.value("gold").toInt(-1);
-    const auto oldHero = before.value("hero").toObject(), hero = after.value("hero").toObject();
-    const bool deathStateKnown = (player.value("deaths").toInt(-1) >= 0 && oldPlayer.value("deaths").toInt(-1) >= 0) ||
-        (hero.value("alive").isBool() && oldHero.value("alive").isBool());
-    if (gold < 0 || oldGold <= gold || player.value("deaths") != oldPlayer.value("deaths") ||
-        !deathStateKnown || hero.value("alive") != oldHero.value("alive") ||
-        hero.value("name") != oldHero.value("name") ||
-        hero.value("buyback_cooldown").toDouble(-1) > oldHero.value("buyback_cooldown").toDouble(-1)) return;
-
-    const auto previousItems = before.value("items").toObject(), currentItems = after.value("items").toObject();
-    const auto previousSlots = observedSlots(previousItems);
-    if (previousSlots.isEmpty() || previousSlots != observedSlots(currentItems)) return;
-    const auto previous = inventory(previousItems, true), current = inventory(currentItems, true);
-    QString acquired;
-    int units = 0;
-    for (auto it = current.begin(); it != current.end(); ++it) {
-        const int gain = it.value() - previous.value(it.key());
-        if (gain <= 0) continue;
-        if (!acquired.isEmpty()) return;
-        acquired = it.key();
-        units = gain;
-    }
-    if (units == 0 || prices.contains(acquired)) return;
-
-    qint64 cost = oldGold - gold;
-    for (auto it = previous.begin(); it != previous.end(); ++it) {
-        const int lost = it.value() - current.value(it.key());
-        if (lost <= 0) continue;
-        // A consumed item is unrelated spending, while a component can roll into an upgrade.
-        if (units != 1 || stackableConsumable(acquired) || stackableConsumable(it.key()) ||
-            !prices.contains(it.key())) return;
-        cost += qint64(prices.value(it.key())) * lost;
-    }
-    const qint64 unitCost = (cost + units / 2) / units;
-    if (unitCost > 0 && unitCost <= 999999) prices.insert(acquired, int(unitCost));
-}
-
-MatchHistory::NetWorth calculateNetWorth(const QJsonObject &packet, const QMap<QString, int> &prices)
-{
-    const auto player = packet.value("player").toObject();
-    const int exact = player.value("net_worth").toInt(-1);
-    if (exact >= 0) return {exact, false};
-
-    const int gold = player.value("gold").toInt(-1);
-    const auto items = packet.value("items").toObject();
-    if (gold < 0 || observedSlots(items).isEmpty()) return {};
-    qint64 total = gold;
-    const auto units = inventory(items, true);
-    for (auto it = units.begin(); it != units.end(); ++it) {
-        total += qint64(prices.value(it.key())) * it.value();
-    }
-    return total <= std::numeric_limits<int>::max() ? MatchHistory::NetWorth{int(total), true} : MatchHistory::NetWorth{};
 }
 
 QJsonObject trackedInventory(const QJsonObject &items)
@@ -153,8 +79,13 @@ MatchHistory::MatchHistory(const QString &path) : connection_(QUuid::createUuid(
     const bool eventsOK = query.exec(
         "CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, match_id TEXT NOT NULL,"
         "clock INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)");
-    if (!schemaOK || !eventsOK) database_.close();
-    else query.exec("CREATE INDEX IF NOT EXISTS events_by_match ON events(match_id,seq)");
+    if (!schemaOK || !eventsOK) {
+        database_.close();
+        return;
+    }
+    query.exec("CREATE INDEX IF NOT EXISTS events_by_match ON events(match_id,seq)");
+    query.exec("CREATE TABLE IF NOT EXISTS net_worth_observations (match_id TEXT NOT NULL, hero TEXT NOT NULL,"
+               "observations TEXT NOT NULL, PRIMARY KEY(match_id,hero))");
 }
 
 MatchHistory::~MatchHistory()
@@ -165,6 +96,31 @@ MatchHistory::~MatchHistory()
 }
 
 bool MatchHistory::isOpen() const { return database_.isOpen(); }
+
+void MatchHistory::loadNetWorth(const QString &matchId, const QString &hero)
+{
+    estimator_ = {};
+    if (!database_.isOpen() || matchId.isEmpty() || hero.isEmpty()) return;
+    QSqlQuery query(database_);
+    query.prepare("SELECT observations FROM net_worth_observations WHERE match_id=? AND hero=?");
+    query.addBindValue(matchId);
+    query.addBindValue(hero);
+    if (query.exec() && query.next()) {
+        estimator_.restore(QJsonDocument::fromJson(query.value(0).toByteArray()).object());
+    }
+}
+
+void MatchHistory::saveNetWorth(const QString &matchId, const QString &hero)
+{
+    if (!estimator_.dirty() || !database_.isOpen() || matchId.isEmpty() || hero.isEmpty()) return;
+    QSqlQuery query(database_);
+    query.prepare("INSERT INTO net_worth_observations VALUES(?,?,?) ON CONFLICT(match_id,hero) "
+                  "DO UPDATE SET observations=excluded.observations");
+    query.addBindValue(matchId);
+    query.addBindValue(hero);
+    query.addBindValue(QString::fromUtf8(QJsonDocument(estimator_.save()).toJson(QJsonDocument::Compact)));
+    if (query.exec()) estimator_.markSaved();
+}
 
 void MatchHistory::event(const QString &matchId, int clock, const QString &kind, const QString &detail)
 {
@@ -209,15 +165,16 @@ void MatchHistory::accept(const QJsonObject &packet, qint64 now)
         ++generation_;
         live_.clear();
         itemsSeen_.clear();
-        observedPrices_.clear();
         lowHealth_ = false;
     }
     const bool continuous = !newMatch && lastPacket_ && now - lastPacket_ < 8000 && !previousFinished_;
-    if (continuous && playing && now - lastPacket_ <= 3000 && oldClock >= -86400 && clock >= oldClock &&
-        !map.value("paused").toBool() && !previous_.value("map").toObject().value("paused").toBool()) {
-        observePrice(observedPrices_, previous_, packet);
+    const auto heroName = hero.value("name").toString();
+    if (newMatch || (!heroName.isEmpty() && heroName != economyHero_)) {
+        economyHero_ = heroName;
+        loadNetWorth(id, economyHero_);
     }
-    netWorth_ = calculateNetWorth(packet, observedPrices_);
+    netWorth_ = estimator_.accept(packet, now, playing);
+    saveNetWorth(id, economyHero_);
     const double maxHealth = hero.value("max_health").toDouble();
     const double hp = maxHealth > 0 ? 100 * hero.value("health").toDouble(-1) / maxHealth : -1;
     const double oldMaxHealth = previousHero.value("max_health").toDouble();
@@ -293,7 +250,6 @@ void MatchHistory::accept(const QJsonObject &packet, qint64 now)
             "deaths=coalesce(excluded.deaths,deaths), assists=coalesce(excluded.assists,assists),"
             "gpm=coalesce(excluded.gpm,gpm), net=coalesce(excluded.net,net),"
             "net_estimated=CASE WHEN excluded.net IS NULL THEN net_estimated ELSE excluded.net_estimated END");
-        const QString heroName = hero.value("name").toString();
         query.addBindValue(id);
         query.addBindValue(QDateTime::currentSecsSinceEpoch());
         query.addBindValue(heroName.isEmpty() ? QVariant() : heroName);

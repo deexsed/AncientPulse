@@ -3,10 +3,12 @@
 #include "match_history.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTimer>
 
 namespace {
@@ -78,18 +80,18 @@ int checkNetWorth()
     items.insert("slot0", QJsonObject{{"name", "item_branches"}});
     items.insert("slot3", QJsonObject{{"name", "item_circlet"}});
     player.insert("gold", 150);
-    if (!sample(2600)) return 30;
+    if (!sample(2750)) return 30;
     items.insert("slot6", QJsonObject{{"name", "item_faerie_fire"}});
     hero.insert("buyback_cooldown", 480);
     player.insert("gold", 100);
-    if (!sample(2550)) return 31;
+    if (!sample(2700)) return 31;
     player.insert("net_worth", 0);
     if (!sample(0, false)) return 32;
     player.remove("net_worth");
     map.insert("game_state", "DOTA_GAMERULES_STATE_POST_GAME");
-    if (!sample(2550)) return 33;
+    if (!sample(2700)) return 33;
     const auto matches = history.matches();
-    if (matches.size() != 1 || matches.front().net.gold != 2550 || !matches.front().net.estimated) return 34;
+    if (matches.size() != 1 || matches.front().net.gold != 2700 || !matches.front().net.estimated) return 34;
     map.insert("matchid", "8400526603");
     map.insert("game_state", "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS");
     if (!sample(100)) return 35;
@@ -97,12 +99,88 @@ int checkNetWorth()
     if (!sample(-1, false)) return 36;
     return 0;
 }
+
+int checkNetWorthObservations(const QString &temp)
+{
+    if (!QDir().mkpath(temp)) return 40;
+    QTemporaryDir directory(QDir(temp).filePath("net-worth-XXXXXX"));
+    if (!directory.isValid()) return 40;
+    const auto file = directory.filePath("matches.sqlite");
+    const QJsonObject empty{{"name", "empty"}};
+    const auto item = [](const char *name) { return QJsonObject{{"name", name}}; };
+    const QJsonObject boots = item("item_boots"), stick = item("item_magic_stick"), upgrade = item("item_upgrade_probe");
+    QJsonObject items{{"slot0", empty}, {"slot1", empty}, {"slot2", empty}, {"slot3", empty},
+                      {"neutral0", item("item_test_neutral")}};
+    QJsonObject map{{"matchid", "8400526604"}, {"game_state", "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"}};
+    QJsonObject hero{{"name", "npc_dota_hero_axe"}, {"alive", true}, {"buyback_cooldown", 0}};
+    int gold = 1500;
+    const auto sample = [&](MatchHistory &history, int at, int worth, int priced, int visible) {
+        map.insert("clock_time", at / 1000);
+        history.accept({{"map", map}, {"hero", hero}, {"player", QJsonObject{{"gold", gold}, {"deaths", 0}}},
+                        {"items", items}}, at);
+        const auto net = history.netWorth();
+        return net.estimated && net.gold == worth && net.pricedSlots == priced && net.visibleSlots == visible;
+    };
+    {
+        MatchHistory history(file);
+        if (!history.isOpen() || !sample(history, 100, 1500, 0, 0)) return 41;
+        gold = 1040;
+        if (!sample(history, 600, 1040, 0, 0)) return 42;
+        items.insert("slot0", boots);
+        gold += 5;
+        if (!sample(history, 1200, 1505, 1, 1)) return 43;
+        items.insert("slot1", stick);
+        if (!sample(history, 1800, 1505, 1, 2)) return 44;
+        gold = 845;
+        if (!sample(history, 2400, 1505, 2, 2)) return 45;
+
+        items.insert("slot0", upgrade);
+        items.insert("slot1", empty);
+        if (!sample(history, 3000, 845, 0, 1) || !sample(history, 5600, 1505, 1, 1)) return 46;
+        items.insert("slot0", empty);
+        if (!sample(history, 6000, 845, 0, 0)) return 47;
+        items.insert("slot0", item("item_probe_a"));
+        items.insert("slot1", item("item_probe_b"));
+        if (!sample(history, 6200, 845, 0, 2) || !sample(history, 8800, 1505, 2, 2)) return 47;
+    }
+    {
+        MatchHistory history(file);
+        if (!history.isOpen() || !sample(history, 9100, 1505, 2, 2)) return 48;
+        items.insert("slot1", empty);
+        gold = 900;
+        if (!sample(history, 9700, 900, 0, 1)) return 49;
+        items.insert("slot1", item("item_probe_b"));
+        if (!sample(history, 10300, 900, 0, 2)) return 50;
+        items.insert("slot1", empty);
+        items.insert("slot0", empty);
+        if (!sample(history, 10900, 900, 0, 0)) return 51;
+
+        gold = 500;
+        items.insert("slot2", boots);
+        if (!sample(history, 11500, 960, 1, 1)) return 52;
+        gold = 0;
+        items.insert("slot3", boots);
+        if (!sample(history, 12100, 1000, 2, 2)) return 53;
+        gold = 40;
+        if (!sample(history, 12700, 1040, 2, 2)) return 54;
+        gold = 10;
+        if (!sample(history, 13300, 1010, 2, 2)) return 55;
+        items.insert("slot0", item("item_free_probe"));
+        if (!sample(history, 16000, 1010, 2, 3)) return 56; // The older charge expired.
+        map.insert("matchid", "8400526605");
+        if (!sample(history, 16600, 10, 0, 3)) return 57;
+    }
+    return 0;
+}
 }
 
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
-    if (app.arguments() == QStringList{app.arguments().first(), "--economy-only"}) return checkNetWorth();
+    if (argc == 3 && app.arguments().at(1) == "--economy-only") {
+        const int result = checkNetWorth();
+        return result != 0 ? result : checkNetWorthObservations(app.arguments().at(2));
+    }
     if (argc != 3) return 1;
     QFile fixture(app.arguments().at(1));
     if (!fixture.open(QIODevice::ReadOnly)) return 2;

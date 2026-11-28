@@ -268,6 +268,8 @@ void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArra
             {"hits", number(player, "last_hits") + " / " + number(player, "denies")},
             {"gold", number(player, "gold")}, {"net", net.gold < 0 ? "—" : QLocale().toString(net.gold)},
             {"netEstimated", net.estimated},
+            {"netCoverage", net.estimated && net.visibleSlots > 0 ?
+                tr("%1/%2 priced").arg(net.pricedSlots).arg(net.visibleSlots) : QString()},
             {"gpm", number(player, "gpm")}, {"xpm", number(player, "xpm")},
             {"buyback", number(hero, "buyback_cost")}, {"buybackCd", buyback < 0 ? "—" : timeText(buyback)},
             {"buybackBalance", buybackBalance}, {"dead", hero.value("alive").isBool() && !hero.value("alive").toBool()},

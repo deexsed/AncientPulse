@@ -17,10 +17,19 @@ ScrollView {
         id: stat
         required property string title
         required property string number
+        property string detail: ""
         property color tint: Theme.text
         spacing: 5
         HudText { text: stat.title; color: Theme.muted; pixelSize: 12; Layout.fillWidth: true; overflow: PixelText.Elide }
         HudText { text: stat.number; color: stat.tint; pixelSize: 19; Layout.fillWidth: true }
+        HudText {
+            visible: text.length > 0
+            text: stat.detail
+            color: Theme.muted
+            pixelSize: 10
+            Layout.fillWidth: true
+            overflow: PixelText.Elide
+        }
     }
 
     component LoadoutGroup: ColumnLayout {
@@ -199,7 +208,7 @@ ScrollView {
                         ["K / D / A", "kda", Theme.text],
                         [qsTr("LH / DN"), "hits", Theme.blue],
                         [qsTr("Gold"), "gold", Theme.gold],
-                        [page.match.netEstimated ? qsTr("Net est.") : qsTr("Net worth"), "net", Theme.text],
+                        [qsTr("Net worth"), "net", Theme.text],
                         ["GPM", "gpm", Theme.text],
                         ["XPM", "xpm", Theme.text]
                     ]
@@ -207,8 +216,9 @@ ScrollView {
                         required property var modelData
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
-                        title: modelData[0]
+                        title: modelData[1] === "net" && page.match.netEstimated ? qsTr("Net est.") : modelData[0]
                         number: page.match[modelData[1]] ?? ""
+                        detail: modelData[1] === "net" ? (page.match.netCoverage ?? "") : ""
                         tint: modelData[2]
                     }
                 }
