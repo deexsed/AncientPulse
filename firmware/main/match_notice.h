@@ -30,6 +30,8 @@ typedef struct {
     int count;
     int64_t active_until, low_hp_at;
     bool low_hp_latched;
+    uint8_t hp_threshold;
+    uint32_t enabled;
 } match_notices_t;
 
 void match_notices_accept(match_notices_t *state, const match_t *previous,

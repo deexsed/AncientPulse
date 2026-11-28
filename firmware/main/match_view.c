@@ -11,12 +11,20 @@ static const farm_minute_t missing = {GSI_UNKNOWN, GSI_UNKNOWN};
 void match_view_init(match_view_t *view)
 {
     *view = (match_view_t){.minute = -1, .last_hits = GSI_UNKNOWN,
-        .best_last_hits = GSI_UNKNOWN, .best_minute = -1, .peak_gpm = GSI_UNKNOWN};
+        .best_last_hits = GSI_UNKNOWN, .best_minute = -1, .peak_gpm = GSI_UNKNOWN,
+        .notices = {.hp_threshold = 25, .enabled = 126}};
     for (int i = 0; i < FARM_MINUTES; ++i) {
         view->farm[i] = missing;
     }
     for (int i = 0; i < GSI_OWNED_SLOTS; ++i) {
         view->item_clock[i] = GSI_UNKNOWN;
+    }
+}
+
+void match_view_notice_policy(match_view_t *view, uint8_t hp, uint32_t enabled)
+{
+    if (view->notices.hp_threshold != hp || view->notices.enabled != enabled) {
+        view->notices = (match_notices_t){.hp_threshold = hp, .enabled = enabled};
     }
 }
 
@@ -177,12 +185,17 @@ void match_view_accept(match_view_t *view, const match_t *match, int64_t receive
         view->last_at = 0;
         memset(view->ability_ready_at, 0, sizeof(view->ability_ready_at));
         memset(view->item_ready_at, 0, sizeof(view->item_ready_at));
-        view->notices = (match_notices_t){0};
+        view->notices = (match_notices_t){
+            .hp_threshold = view->notices.hp_threshold, .enabled = view->notices.enabled,
+        };
         view->inventory_gap = true;
         return;
     }
     if (new_match(&view->last, match)) {
+        uint8_t hp = view->notices.hp_threshold;
+        uint32_t enabled = view->notices.enabled;
         match_view_init(view);
+        match_view_notice_policy(view, hp, enabled);
     }
     if (match->phase == MATCH_LIVE) {
         accept_farm(view, match);

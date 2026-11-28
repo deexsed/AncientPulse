@@ -5,15 +5,15 @@ menu "GSIstat Tracker"
         default TRACKER_TRANSPORT_DUAL
 
         config TRACKER_TRANSPORT_DUAL
-            bool "USB and Wi-Fi (change destination without reflashing)"
+            bool "USB and Wi-Fi (automatic selection in the desktop app)"
             depends on !ESP_CONSOLE_USB_SERIAL_JTAG && !ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG
 
         config TRACKER_TRANSPORT_USB
-            bool "Native USB Serial/JTAG with PC bridge"
+            bool "Native USB Serial/JTAG only"
             depends on !ESP_CONSOLE_USB_SERIAL_JTAG && !ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG
 
         config TRACKER_TRANSPORT_WIFI
-            bool "Direct HTTP over Wi-Fi"
+            bool "Wi-Fi only"
     endchoice
 
     config TRACKER_HAS_USB
@@ -25,17 +25,17 @@ menu "GSIstat Tracker"
         default y if TRACKER_TRANSPORT_WIFI || TRACKER_TRANSPORT_DUAL
 
     config TRACKER_WIFI_SSID
-        string "Wi-Fi SSID (2.4 GHz)"
+        string "Initial Wi-Fi SSID (2.4 GHz)"
         depends on TRACKER_HAS_WIFI
         default ""
 
     config TRACKER_WIFI_PASSWORD
-        string "Wi-Fi password"
+        string "Initial Wi-Fi password"
         depends on TRACKER_HAS_WIFI
         default ""
 
     config TRACKER_GSI_TOKEN
-        string "GSI token (16 to 64 letters or digits)"
+        string "Initial GSI token (16 to 64 letters or digits)"
         default ""
 
     config TRACKER_LCD_CLOCK_MHZ

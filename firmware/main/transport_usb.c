@@ -11,6 +11,46 @@
 
 static char body[GSI_MAX_BODY + 1];
 
+static const char *control(size_t length, char reply[400])
+{
+    body[length] = 0;
+    if (strcmp(body, "@claim") == 0) {
+        const device_settings_t settings = device_settings_get();
+        snprintf(reply, 400, "TOKEN %s\n", settings.token);
+        return reply;
+    }
+    bool write = strncmp(body, "@set ", 5) == 0;
+    if (!write && strncmp(body, "@get ", 5) != 0) {
+        return "ERR 400\n";
+    }
+    char *argument = strchr(body + 5, ' ');
+    if (argument) {
+        *argument++ = 0;
+    }
+    if (!device_settings_authorized(body + 5)) {
+        return "ERR 403\n";
+    }
+    if (write) {
+        bool restart = false;
+        esp_err_t error = argument ? device_settings_apply(argument, strlen(argument), &restart) :
+            ESP_ERR_INVALID_ARG;
+        if (error != ESP_OK) {
+            return error == ESP_ERR_INVALID_ARG ? "ERR 400\n" : "ERR 500\n";
+        }
+        if (restart) {
+            device_restart_soon();
+        }
+        return "SET OK\n";
+    }
+    int size = device_settings_json(reply + 4, 394);
+    if (size < 0) {
+        return "ERR 500\n";
+    }
+    memcpy(reply, "SET ", 4);
+    strcpy(reply + 4 + size, "\n");
+    return reply;
+}
+
 static void usb_receive(void *ctx)
 {
     char chunk[256];
@@ -36,16 +76,18 @@ static void usb_receive(void *ctx)
             }
             if (used) {
                 const char *reply = "GSI 413\n";
-                char ip_reply[20];
+                char control_reply[400];
                 if (!oversized && used == 3 && memcmp(body, "@ip", 3) == 0) {
                     char address[16] = "";
 #ifdef CONFIG_TRACKER_HAS_WIFI
                     transport_wifi_address(address);
 #endif
-                    snprintf(ip_reply, sizeof(ip_reply), "IP %s\n", address);
-                    reply = ip_reply;
+                    snprintf(control_reply, sizeof(control_reply), "IP %s\n", address);
+                    reply = control_reply;
+                } else if (!oversized && body[0] == '@') {
+                    reply = control(used, control_reply);
                 } else if (!oversized) {
-                    switch (transport_publish(body, used)) {
+                    switch (transport_publish(body, used, GSI_SOURCE_USB)) {
                     case GSI_OK:        reply = "GSI 200\n"; break;
                     case GSI_BAD_JSON:  reply = "GSI 400\n"; break;
                     case GSI_FORBIDDEN: reply = "GSI 403\n"; break;
@@ -57,6 +99,11 @@ static void usb_receive(void *ctx)
             oversized = false;
         }
     }
+}
+
+bool transport_usb_connected(void)
+{
+    return usb_serial_jtag_is_connected();
 }
 
 esp_err_t transport_usb_start(void)

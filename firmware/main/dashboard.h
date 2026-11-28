@@ -2,8 +2,10 @@
 
 #include "esp_err.h"
 #include "match_view.h"
+#include "device_settings.h"
 
 typedef enum {
+    SCREEN_BOOT,
     SCREEN_SETUP,
     SCREEN_WIFI,
     SCREEN_WAITING,
@@ -12,5 +14,12 @@ typedef enum {
     SCREEN_BLANK,
 } screen_t;
 
-esp_err_t dashboard_draw(screen_t screen, const char *ip, const match_t *match,
+typedef struct {
+    char ip[16], ap_name[20], ap_key[13];
+    int packet_age;
+    gsi_source_t source;
+    bool usb;
+} dashboard_link_t;
+
+esp_err_t dashboard_draw(screen_t screen, const dashboard_link_t *link, const match_t *match,
     const match_signals_t *signals);

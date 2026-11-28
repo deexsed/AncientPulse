@@ -656,21 +656,26 @@ static void important_cooldowns(canvas_t c, const match_t *match)
     }
 }
 
-static void waiting(canvas_t c, screen_t screen, const char *ip, match_phase_t phase)
+static void waiting(canvas_t c, screen_t screen, const dashboard_link_t *link, match_phase_t phase)
 {
     const char *message = "WAITING FOR GSI";
-    const char *detail = "START DOTA 2 WITH GSI ENABLED";
+    const char *detail = "OPEN GSISTAT TRACKER ON PC";
     uint16_t accent = BLUE;
-    if (screen == SCREEN_SETUP) {
-        message = "SETUP REQUIRED";
-        detail = "CHECK SETTINGS IN MENUCONFIG";
+    if (screen == SCREEN_BOOT) {
+        message = "STARTING";
+        detail = "INITIALIZING CONNECTIONS";
+    } else if (screen == SCREEN_SETUP) {
+        message = "WI-FI SETUP";
+        detail = "JOIN THIS NETWORK IN WINDOWS";
         accent = GOLD;
     } else if (screen == SCREEN_WIFI) {
         message = "CONNECTING WI-FI";
-        detail = "ESP32-C3 / 2.4 GHZ";
+        detail = "CHECK ROUTER OR CONNECT USB";
     } else if (screen == SCREEN_STALE) {
         message = "GSI SIGNAL LOST";
-        detail = "CHECK GAME AND CONNECTION";
+        detail = link->source == GSI_SOURCE_USB && !link->usb ? "USB DISCONNECTED" :
+            link->source == GSI_SOURCE_WIFI && !link->ip[0] ? "WI-FI DISCONNECTED" :
+            "CHECK DOTA 2 AND THE PC APP";
         accent = RED;
     } else if (phase == MATCH_DRAFT) {
         message = "HERO SELECTION";
@@ -688,15 +693,25 @@ static void waiting(canvas_t c, screen_t screen, const char *ip, match_phase_t p
     centered(c, 160, 106, 2, accent, message);
     centered(c, 160, 134, 1, MUTED, detail);
     rounded(c, 14, 170, 292, 52, SURFACE);
-    if (*ip) {
+    if (screen == SCREEN_SETUP) {
+        label(c, 25, 178, 1, GOLD, link->ap_name);
+        label(c, 25, 191, 1, WHITE, link->ap_key);
+        label(c, 25, 205, 1, MUTED, "SETUP ADDRESS 192.168.4.1");
+    } else if (*link->ip) {
         label(c, 25, 179, 1, GREEN, "WI-FI CONNECTED");
-        label(c, 25, 195, 2, WHITE, ip);
+        label(c, 25, 195, 2, WHITE, link->ip);
         label(c, 252, 196, 1, MUTED, "8080");
     } else {
         label(c, 25, 180, 1, MUTED, "WI-FI IP NOT AVAILABLE");
 #ifdef CONFIG_TRACKER_HAS_USB
-        label(c, 25, 197, 1, WHITE, "USB / LOCAL GSI BRIDGE");
+        label(c, 25, 195, 1, WHITE, link->usb ? "USB CONNECTED" : "USB DISCONNECTED");
 #endif
+    }
+    if (screen != SCREEN_SETUP && link->packet_age >= 0) {
+        char age[32];
+        const char *origin = link->source == GSI_SOURCE_USB ? "USB" : "WI-FI";
+        snprintf(age, sizeof(age), "%s GSI %dS AGO", origin, link->packet_age);
+        label(c, 25, 223, 1, MUTED, age);
     }
 }
 
@@ -740,7 +755,7 @@ static esp_err_t present_stripe(int y)
     return error;
 }
 
-esp_err_t dashboard_draw(screen_t screen, const char *ip, const match_t *match,
+esp_err_t dashboard_draw(screen_t screen, const dashboard_link_t *link, const match_t *match,
     const match_signals_t *signals)
 {
     for (int y = 0; y < LCD_HEIGHT; y += LCD_STRIPE_ROWS) {
@@ -763,7 +778,7 @@ esp_err_t dashboard_draw(screen_t screen, const char *ip, const match_t *match,
                 signals ? signals->item_glow : NULL, signals ? signals->item_clock : NULL);
             important_cooldowns(canvas, match);
         } else if (screen != SCREEN_BLANK) {
-            waiting(canvas, screen, ip, match->phase);
+            waiting(canvas, screen, link, match->phase);
         }
         esp_err_t error = present_stripe(y);
         if (error != ESP_OK) {

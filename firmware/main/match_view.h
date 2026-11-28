@@ -33,6 +33,7 @@ typedef struct {
 } match_view_t;
 
 void match_view_init(match_view_t *view);
+void match_view_notice_policy(match_view_t *view, uint8_t hp, uint32_t enabled);
 void match_view_accept(match_view_t *view, const match_t *match, int64_t received_at);
 void match_view_tick(match_view_t *view, int64_t now);
 bool match_view_summary_active(const match_view_t *view, int64_t now);

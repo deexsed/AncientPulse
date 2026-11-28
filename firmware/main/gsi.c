@@ -31,7 +31,7 @@ bool gsi_valid_token(const char *token)
 }
 
 // Bound cJSON's recursion on the HTTP task and reject embedded NULs.
-static bool safe_json(const char *body, size_t length)
+bool gsi_json_shape_valid(const char *body, size_t length)
 {
     int depth = 0;
     bool quoted = false;
@@ -276,7 +276,7 @@ static match_t snapshot(const cJSON *root)
 
 gsi_result_t gsi_parse(const char *body, size_t length, const char *token, match_t *match)
 {
-    if (length == 0 || length > GSI_MAX_BODY || !safe_json(body, length)) {
+    if (length == 0 || length > GSI_MAX_BODY || !gsi_json_shape_valid(body, length)) {
         return GSI_BAD_JSON;
     }
     // The receiver appends the required NUL to the supplied buffer.

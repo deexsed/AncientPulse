@@ -51,3 +51,4 @@ typedef enum { GSI_OK, GSI_BAD_JSON, GSI_FORBIDDEN } gsi_result_t;
 // A complete snapshot is published only after validation and authentication.
 gsi_result_t gsi_parse(const char *body, size_t length, const char *token, match_t *match);
 bool gsi_valid_token(const char *token);
+bool gsi_json_shape_valid(const char *body, size_t length);

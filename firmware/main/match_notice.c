@@ -9,6 +9,9 @@ static const int64_t NOTICE_TTL_US = INT64_C(6500000);
 static void enqueue(match_notices_t *state, notice_entry_t entry)
 {
     match_notice_t *notice = &entry.notice;
+    if (!(state->enabled & (UINT32_C(1) << notice->kind))) {
+        return;
+    }
     for (int i = 0; i < state->count; ++i) {
         match_notice_t *pending = &state->queue[i].notice;
         if (pending->kind != notice->kind) {
@@ -59,7 +62,7 @@ void match_notices_tick(match_notices_t *state, int64_t now)
 
 static void low_hp(match_notices_t *state, const match_t *match, bool continuous, int64_t now)
 {
-    if (match->alive != 1) {
+    if (match->alive != 1 || !(state->enabled & (UINT32_C(1) << NOTICE_LOW_HP))) {
         state->low_hp_latched = false;
         state->low_hp_at = 0;
         if (state->active.notice.kind == NOTICE_LOW_HP) {
@@ -71,14 +74,15 @@ static void low_hp(match_notices_t *state, const match_t *match, bool continuous
         return;
     }
     int hp = match->health < match->max_health ? match->health : match->max_health;
-    bool low = hp * 100 < match->max_health * 25;
-    if (hp * 100 > match->max_health * 35) {
+    bool low = hp * 100 < match->max_health * state->hp_threshold;
+    bool recovered = hp * 100 > match->max_health * (state->hp_threshold + 10);
+    if (recovered) {
         state->low_hp_at = 0;
         if (state->active.notice.kind == NOTICE_LOW_HP) {
             state->active = (notice_entry_t){0};
         }
     }
-    if (!continuous || hp * 100 > match->max_health * 35) {
+    if (!continuous || recovered) {
         state->low_hp_latched = low;
     }
     if (continuous && low && !state->low_hp_latched) {
@@ -137,7 +141,7 @@ void match_notices_accept(match_notices_t *state, const match_t *previous,
     const match_t *current, bool continuous, const int *previous_slots, int64_t now)
 {
     if (!continuous) {
-        *state = (match_notices_t){0};
+        *state = (match_notices_t){.enabled = state->enabled, .hp_threshold = state->hp_threshold};
         low_hp(state, current, false, now);
         return;
     }
