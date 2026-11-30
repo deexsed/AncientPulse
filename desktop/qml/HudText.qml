@@ -1,5 +1,5 @@
 import QtQuick
-import GSIstat.Tracker
+import AncientPulse
 
 PixelText {
     color: Theme.text

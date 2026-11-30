@@ -1,4 +1,4 @@
-menu "GSIstat Tracker"
+menu "Ancient Pulse"
 
     choice TRACKER_TRANSPORT
         prompt "GSI transport"

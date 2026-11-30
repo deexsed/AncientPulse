@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(GSIstatTrackerDesktop LANGUAGES C CXX)
+project(AncientPulse VERSION 0.1.0 LANGUAGES C CXX)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network SerialPort Sql)
 qt_standard_project_setup(REQUIRES 6.5)
@@ -9,23 +9,28 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-qt_add_executable(GSIstatTracker WIN32
+qt_add_executable(AncientPulse WIN32
     src/main.cpp src/tracker_session.cpp src/gsi_server.cpp src/device_link.cpp
     src/steam_config.cpp src/match_history.cpp src/net_worth.cpp src/atlas_images.cpp src/loadout_model.cpp
     src/pixel_text.cpp src/pixel_text.h ../protocol/icon_atlas.c ../protocol/display_glyphs.c
 )
 if(WIN32)
-    target_sources(GSIstatTracker PRIVATE assets/tracker.rc)
+    configure_file(assets/tracker.rc.in tracker.rc @ONLY)
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/tracker.rc" APPEND PROPERTY
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/tracker.ico")
+    target_sources(AncientPulse PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tracker.rc")
 endif()
-target_include_directories(GSIstatTracker PRIVATE src ../protocol)
-target_link_libraries(GSIstatTracker PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickControls2
+target_include_directories(AncientPulse PRIVATE src ../protocol)
+target_link_libraries(AncientPulse PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickControls2
     Qt6::Network Qt6::SerialPort Qt6::Sql)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-qt_add_qml_module(GSIstatTracker
-    URI GSIstat.Tracker
+qt_add_qml_module(AncientPulse
+    URI AncientPulse
     QML_FILES qml/Main.qml qml/MatchPage.qml qml/HistoryPage.qml qml/DevicePage.qml qml/Panel.qml
               qml/Theme.qml qml/VitalBar.qml qml/LoadoutSlot.qml qml/EconomyChart.qml
               qml/EventFeed.qml qml/HudText.qml
+              qml/PixelFrame.qml qml/PixelButton.qml qml/PixelField.qml qml/PixelComboBox.qml
+              qml/PixelCheckBox.qml qml/PixelSpinBox.qml
 )
 set_source_files_properties(assets/tracker.ico PROPERTIES QT_RESOURCE_ALIAS tracker.ico)
 set_source_files_properties(assets/app-icon.png PROPERTIES QT_RESOURCE_ALIAS app-icon.png)
@@ -33,13 +38,14 @@ set_source_files_properties(assets/gsistat-controls.ttf PROPERTIES QT_RESOURCE_A
 set_source_files_properties(assets/hero-portraits.jpg PROPERTIES QT_RESOURCE_ALIAS hero-portraits.jpg)
 set_source_files_properties(assets/hero-portraits.json PROPERTIES QT_RESOURCE_ALIAS hero-portraits.json)
 set_source_files_properties(../firmware/main/dota_icons.bin PROPERTIES QT_RESOURCE_ALIAS dota_icons.bin)
-qt_add_resources(GSIstatTracker "artwork" PREFIX "/assets"
+qt_add_resources(AncientPulse "artwork" PREFIX "/assets"
     FILES assets/tracker.ico assets/app-icon.png assets/gsistat-controls.ttf
           assets/hero-portraits.jpg assets/hero-portraits.json ../firmware/main/dota_icons.bin)
-qt_add_resources(GSIstatTracker "templates"
+set(gsi_template "../config/gamestate_integration_ancient_pulse.cfg")
+qt_add_resources(AncientPulse "templates"
     PREFIX "/config"
     BASE "../config"
-    FILES "../config/gamestate_integration_gsistat_tracker.cfg"
+    FILES "${gsi_template}"
 )
 
 include(CTest)

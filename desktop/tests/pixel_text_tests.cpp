@@ -1,6 +1,8 @@
 #include "display_glyphs.h"
+#include "lowercase_glyphs.h"
 #include "pixel_text.h"
 
+#include <QClipboard>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
@@ -11,7 +13,7 @@
 #include <memory>
 
 namespace {
-bool check(const QImage &image, QPoint origin, QByteArray glyphs, int cell)
+bool check(const QImage &image, QPoint origin, QByteArray glyphs, int cell, int lineSpacing = 0)
 {
     if (image.isNull()) return false;
     QImage expected(image.size(), QImage::Format_RGB32);
@@ -19,12 +21,14 @@ bool check(const QImage &image, QPoint origin, QByteArray glyphs, int cell)
     const auto lines = glyphs.split('\n');
     for (int line = 0; line < lines.size(); ++line) {
         for (int i = 0; i < lines.at(line).size(); ++i) {
-            const auto *mask = display_glyph(lines.at(line).at(i));
+            const auto character = lines.at(line).at(i);
+            const auto *mask = character >= 'a' && character <= 'z'
+                ? lowercaseGlyphs[character - 'a'] : display_glyph(character);
             for (int row = 0; row < DISPLAY_GLYPH_HEIGHT; ++row) {
                 for (int col = 0; col < DISPLAY_GLYPH_WIDTH; ++col) {
                     if (!(mask[row] & (16 >> col))) continue;
                     const auto pixel = origin + QPoint((i * DISPLAY_GLYPH_ADVANCE + col) * cell,
-                        (line * (DISPLAY_GLYPH_HEIGHT + 1) + row) * cell);
+                        (line * (DISPLAY_GLYPH_HEIGHT + 1) + row) * cell + line * lineSpacing);
                     for (int x = 0; x < cell; ++x) {
                         for (int y = 0; y < cell; ++y) expected.setPixel(pixel + QPoint(x, y), qRgb(255, 255, 255));
                     }
@@ -133,10 +137,34 @@ int main(int argc, char **argv)
     const QPoint wrapOrigin(qRound(item.x() * scale), qRound(item.y() * scale + labelCell / 2.0));
     if (!check(window.grabWindow(), wrapOrigin, "TOWN\nPORTAL", labelCell)) return 6;
 
+    item.setLineSpacing(7);
+    const int spacing = qRound(7 * scale);
+    if (!qFuzzyCompare(item.implicitHeight() * scale, qreal(2 * (DISPLAY_GLYPH_HEIGHT + 1) * labelCell + spacing))) return 9;
+    item.setHeight(item.implicitHeight());
+    if (!check(window.grabWindow(), wrapOrigin, "TOWN\nPORTAL", labelCell, spacing)) return 10;
+    item.setHeight(((2 * DISPLAY_GLYPH_HEIGHT + 1) * labelCell + spacing - 1) / scale);
+    if (!check(window.grabWindow(), position(labelCell, 0), "TOWN", labelCell)) return 11;
+    item.setLineSpacing(0);
+    item.setHeight(item.implicitHeight());
+
     item.setText(QStringLiteral("Blink Dagger"));
     item.setWidth(48 * labelCell / scale);
     item.setOverflow(PixelText::Elide);
     if (!check(window.grabWindow(), position(labelCell, 0), "BLINK...", labelCell)) return 7;
+
+    const auto launchOption = QStringLiteral("-gamestateintegration");
+    item.setOverflow(PixelText::Fit);
+    item.setPreserveCase(true);
+    item.setPixelSize(16);
+    item.setText(launchOption);
+    window.resize(320, 55);
+    item.setWidth(300);
+    item.setHeight(30);
+    const int commandCell = qRound(16 * scale / 10);
+    if (!check(window.grabWindow(), position(commandCell, 0), launchOption.toLatin1(), commandCell)) return 12;
+    item.copyText();
+    if (QGuiApplication::clipboard()->text() != launchOption) return 13;
+
     if (!checkEditableFont(QString::fromLocal8Bit(argv[2]))) return 8;
     return 0;
 }

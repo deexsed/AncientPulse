@@ -1091,7 +1091,7 @@ static void service_connection(canvas_t c, screen_t screen, const dashboard_link
 static void service_heading(canvas_t c, const char *title, uint16_t color)
 {
     if (c.top >= 66) return;
-    label(c, 12, 12, 1, MUTED, "GSI TRACKER");
+    label(c, 12, 12, 1, MUTED, "ANCIENT PULSE");
     rect(c, 12, 29, 296, 1, BORDER);
     label(c, 12, 42, fitted_scale(title, 296, 3), color, title);
     rect(c, 12, 65, 296, 1, color);
@@ -1124,13 +1124,13 @@ static void recovery_screen(canvas_t c, const dashboard_link_t *link)
     label(c, 12, 194, 1, MUTED, "SETUP IP");
     label(c, 309 - (int)strlen(address) * DISPLAY_GLYPH_ADVANCE, 194, 1, WHITE, address);
     rect(c, 12, 207, 296, 1, BORDER);
-    label(c, 12, 216, 1, WHITE, "IN TRACKER, OPEN DEVICE");
+    label(c, 12, 216, 1, WHITE, "OPEN DEVICE IN ANCIENT PULSE");
     label(c, 12, 229, 1, WHITE, "ENABLE RECOVERY NETWORK SETUP");
 }
 
 static void startup_screen(canvas_t c)
 {
-    service_heading(c, "STARTING TRACKER", BLUE);
+    service_heading(c, "STARTING ANCIENT PULSE", BLUE);
     label(c, 12, 76, 1, WHITE, "INITIALIZING DEVICE SERVICES");
     rounded(c, 12, 98, 296, 70, SURFACE);
     diagnostic_row(c, 98, "DISPLAY", "READY", GREEN);
@@ -1194,7 +1194,7 @@ static void diagnostic_screen(canvas_t c, screen_t screen, const dashboard_link_
     bool receiving = link->packet_age >= 0 && feed == MATCH_FEED_FRESH;
     const char *title = receiving ? "WAITING FOR MATCH" : "WAITING FOR GSI";
     const char *subtitle = receiving ? "GSI PACKETS ARE ARRIVING" : "NO CURRENT GAME DATA";
-    const char *hint = receiving ? "START OR JOIN A MATCH IN DOTA 2" : "OPEN GSI TRACKER ON THE PC";
+    const char *hint = receiving ? "START OR JOIN A MATCH IN DOTA 2" : "OPEN ANCIENT PULSE ON THE PC";
     const char *detail = receiving ? "" : "CHECK DOTA 2 GAME STATE INTEGRATION";
     uint16_t color = BLUE;
 
@@ -1215,7 +1215,7 @@ static void diagnostic_screen(canvas_t c, screen_t screen, const dashboard_link_
             detail = "";
         } else {
             subtitle = "NO RECENT GAME DATA";
-            hint = "CHECK DOTA 2 AND GSI TRACKER ON PC";
+            hint = "CHECK DOTA 2 AND ANCIENT PULSE ON PC";
             detail = "";
         }
     } else if (phase == MATCH_SPECTATOR) {
@@ -1233,7 +1233,7 @@ static void diagnostic_screen(canvas_t c, screen_t screen, const dashboard_link_
         } else if (!link->wifi_configured) {
             title = "WI-FI NOT SET UP";
             subtitle = "WAITING FOR RECOVERY NETWORK";
-            hint = "THEN OPEN DEVICE SETUP IN TRACKER";
+            hint = "THEN OPEN DEVICE IN ANCIENT PULSE";
             color = GOLD;
         } else {
             title = "CONNECTING WI-FI";
@@ -1262,7 +1262,7 @@ static void diagnostic_screen(canvas_t c, screen_t screen, const dashboard_link_
 static void draft_screen(canvas_t c, const dashboard_link_t *link)
 {
     if (c.top < 30) {
-        label(c, 12, 12, 1, MUTED, "GSI TRACKER");
+        label(c, 12, 12, 1, MUTED, "ANCIENT PULSE");
         rect(c, 12, 29, 296, 1, BORDER);
     }
     if (c.bottom > 52 && c.top < 142) {
@@ -1285,7 +1285,7 @@ static void draft_screen(canvas_t c, const dashboard_link_t *link)
 static void last_match_screen(canvas_t c, const dashboard_link_t *link, const match_t *match)
 {
     if (c.top < 29) {
-        label(c, 8, 10, 1, MUTED, "GSI TRACKER");
+        label(c, 8, 10, 1, MUTED, "ANCIENT PULSE");
         label(c, 223, 10, 1, BLUE, "WAITING FOR GSI");
         rect(c, 8, 28, 304, 1, BORDER);
     }

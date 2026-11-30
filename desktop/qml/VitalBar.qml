@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import GSIstat.Tracker
+import AncientPulse
 
 ColumnLayout {
     id: vital
@@ -20,9 +20,9 @@ ColumnLayout {
         implicitHeight: 8
         value: vital.ratio
         Accessible.name: vital.title + " " + vital.value
-        background: Rectangle { color: Theme.background; radius: 2 }
+        background: Rectangle { color: Theme.background; border.color: Theme.border }
         contentItem: Item {
-            Rectangle { width: parent.width * vital.ratio; height: parent.height; radius: 2; color: vital.tint }
+            Rectangle { width: parent.width * vital.ratio; height: parent.height; color: vital.tint }
         }
     }
 }

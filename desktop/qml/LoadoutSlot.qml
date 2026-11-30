@@ -2,14 +2,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import GSIstat.Tracker
+import AncientPulse
 
-Rectangle {
+PixelFrame {
     id: card
     required property var slot
-    color: Theme.tile
+    fill: Theme.tile
     readonly property color accent: slot.ultimate ? Theme.gold : slot.neutral ? Theme.blue : slot.ready ? Theme.green : Theme.tile
-    radius: 8
     implicitHeight: 54
     implicitWidth: 190
     RowLayout {
@@ -18,14 +17,12 @@ Rectangle {
         spacing: 9
         Rectangle {
             color: card.accent
-            radius: 2
             Layout.preferredHeight: 25
             Layout.preferredWidth: 3
         }
         Rectangle {
             Layout.preferredWidth: 41
             Layout.preferredHeight: 41
-            radius: 4
             color: Theme.background
             Image {
                 anchors.fill: parent
@@ -33,7 +30,7 @@ Rectangle {
                 source: "image://atlas/" + encodeURIComponent(card.slot.key)
                 fillMode: Image.PreserveAspectFit
                 opacity: card.slot.muted ? 0.43 : 1
-                smooth: true
+                smooth: false
             }
         }
         ColumnLayout {
@@ -55,7 +52,6 @@ Rectangle {
                         required property int index
                         height: 5
                         width: 6
-                        radius: 1
                         color: index < card.slot.level ? (card.slot.ultimate ? Theme.gold : Theme.blue) : Theme.border
                     }
                 }

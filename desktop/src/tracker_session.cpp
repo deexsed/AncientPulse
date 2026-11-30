@@ -161,7 +161,7 @@ TrackerSession::TrackerSession(const QString &directory)
     : history_(QDir(directory).filePath("matches.sqlite")), steam_(SteamConfig::locate())
 {
     clock_.start();
-    autostart_ = startRegistry().contains("GSIstatTracker");
+    autostart_ = startRegistry().contains("AncientPulse");
     listening_ = ingress_.listen();
     connect(&device_, &DeviceLink::claimed, this, &TrackerSession::installConfig);
     connect(&device_, &DeviceLink::changed, this, &TrackerSession::refreshStatus);
@@ -434,7 +434,7 @@ void TrackerSession::copyDiagnostics() const
         return age < 0 ? tr("none") : tr("%1s ago").arg(age);
     };
     QGuiApplication::clipboard()->setText(QStringList{
-        "GSIstat Tracker",
+        QGuiApplication::applicationDisplayName(),
         tr("GSI 127.0.0.1:8080: %1").arg(listening_ ? tr("listening") : tr("port unavailable")),
         tr("Dota 2 packet: %1").arg(number("gsiAge")),
         tr("Packets received: %1").arg(receivedCount_),
@@ -447,10 +447,10 @@ void TrackerSession::copyDiagnostics() const
 void TrackerSession::setAutostart(bool enabled)
 {
     auto registry = startRegistry();
-    if (enabled) registry.setValue("GSIstatTracker", '"' + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\" --tray");
-    else registry.remove("GSIstatTracker");
+    if (enabled) registry.setValue("AncientPulse", '"' + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\" --tray");
+    else registry.remove("AncientPulse");
     registry.sync();
-    autostart_ = registry.contains("GSIstatTracker");
+    autostart_ = registry.contains("AncientPulse");
     setOperation(registry.status() == QSettings::NoError,
         registry.status() == QSettings::NoError ? tr("Startup preference saved") : tr("Could not change startup preference"));
 }

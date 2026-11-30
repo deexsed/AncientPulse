@@ -62,7 +62,7 @@ int checkObjectivePacket(const QString &temp)
     if (!QDir().mkpath(temp)) return 71;
     QTemporaryDir directory(QDir(temp).filePath("objectives-XXXXXX"));
     if (!directory.isValid()) return 71;
-    const auto path = directory.filePath("gamestate_integration_gsistat_tracker.cfg");
+    const auto path = directory.filePath("gamestate_integration_ancient_pulse.cfg");
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return 72;
     file.write("\"Probe\"\n{\n\"uri\" \"old\"\n\"auth\" { \"token\" \"GSIstatExampleToken\" }\n"

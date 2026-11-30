@@ -2,13 +2,15 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import GSIstat.Tracker
+import AncientPulse
 
 ColumnLayout {
     id: feed
     required property var events
     property string emptyText: qsTr("No events captured yet")
     property int filter: 0
+    property bool showObjectives: false
+    readonly property var objectiveKinds: ["roshan_killed", "aegis_picked_up", "aegis_denied", "tormentor_killed"]
     readonly property var filtered: events.filter(event => {
         if (filter === 1)
             return ["kills", "deaths", "assists", "low_hp"].includes(event.kind)
@@ -16,6 +18,8 @@ ColumnLayout {
             return ["item", "item_ready"].includes(event.kind)
         if (filter === 3)
             return ["level", "ultimate", "finish"].includes(event.kind)
+        if (filter === 4)
+            return objectiveKinds.includes(event.kind)
         return true
     })
     spacing: 12
@@ -32,29 +36,27 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 5
         Repeater {
-            model: [qsTr("All"), qsTr("Combat"), qsTr("Items"), qsTr("Progress")]
-            delegate: Button {
+            model: feed.showObjectives
+                ? [qsTr("All"), qsTr("Combat"), qsTr("Items"), qsTr("Progress"), qsTr("Objectives")]
+                : [qsTr("All"), qsTr("Combat"), qsTr("Items"), qsTr("Progress")]
+            delegate: PixelButton {
                 id: category
                 required property int index
                 required property string modelData
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 text: modelData
-                readonly property bool selected: feed.filter === index
+                active: feed.filter === index
                 onClicked: feed.filter = index
                 padding: 6
                 contentItem: FeedText {
                     text: category.text
-                    color: category.selected ? Theme.blue : Theme.muted
+                    color: category.active ? Theme.blue : Theme.muted
                     centered: true
                     pixelSize: 12
                     Accessible.ignored: true
                 }
-                background: Rectangle {
-                    radius: 6
-                    color: category.selected || category.hovered ? Theme.tile : "transparent"
-                    border.color: category.visualFocus ? Theme.blue : "transparent"
-                }
+
             }
         }
     }
@@ -72,22 +74,21 @@ ColumnLayout {
         spacing: 3
         model: feed.filtered
         ScrollBar.vertical: ScrollBar {}
-        delegate: Rectangle {
+        delegate: PixelFrame {
             id: row
             required property var modelData
             readonly property color accent: row.modelData.kind === "deaths" || row.modelData.kind === "low_hp" ? Theme.red
                 : row.modelData.kind === "item" || row.modelData.kind === "item_ready" ? Theme.gold
-                : row.modelData.kind === "kills" ? Theme.green : Theme.blue
+                : row.modelData.kind === "kills" || feed.objectiveKinds.includes(row.modelData.kind) ? Theme.green : Theme.blue
             width: ListView.view.width - 8
             height: Math.max(47, rowContent.implicitHeight + 12)
-            radius: 7
-            color: Theme.tile
+            fill: Theme.tile
             RowLayout {
                 id: rowContent
                 anchors.fill: parent
                 anchors.margins: 9
                 spacing: 8
-                Rectangle { Layout.preferredWidth: 3; Layout.preferredHeight: 18; radius: 2; color: row.accent }
+                Rectangle { Layout.preferredWidth: 3; Layout.preferredHeight: 18; color: row.accent }
                 HudText {
                     text: row.modelData.time
                     color: row.accent

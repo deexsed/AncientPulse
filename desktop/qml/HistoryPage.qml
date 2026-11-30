@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
-import GSIstat.Tracker
+import AncientPulse
 
 ColumnLayout {
     id: page

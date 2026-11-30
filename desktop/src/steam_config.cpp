@@ -40,7 +40,7 @@ SteamConfig SteamConfig::locate()
         const auto manifest = installDir.match(QString::fromUtf8(read(QDir(apps).filePath("appmanifest_570.acf"))));
         const QString folder = QDir(apps).filePath("common/" + manifest.captured(1) + "/game/dota/cfg");
         if (!manifest.hasMatch() || !QFileInfo(folder).isDir()) continue;
-        SteamConfig config{QDir(folder).filePath("gamestate_integration/gamestate_integration_gsistat_tracker.cfg"), {}};
+        SteamConfig config{QDir(folder).filePath("gamestate_integration/gamestate_integration_ancient_pulse.cfg"), {}};
         config.token = tokenRe.match(QString::fromUtf8(read(config.path))).captured(1).toLatin1();
         return config;
     }
@@ -60,7 +60,7 @@ bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
     }
     const auto original = read(path);
     QString text = QString::fromUtf8(original.isEmpty() ?
-        read(":/config/gamestate_integration_gsistat_tracker.cfg") : original);
+        read(":/config/gamestate_integration_ancient_pulse.cfg") : original);
     if (!uriRe.match(text).hasMatch()) {
         *error = QObject::tr("The GSI template is missing a destination URI.");
         return false;

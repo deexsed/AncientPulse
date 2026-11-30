@@ -1,4 +1,5 @@
 #include "device_link.h"
+#include "profile_settings.h"
 
 #include <QFile>
 #include <QJsonDocument>
@@ -11,11 +12,10 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSerialPortInfo>
-#include <QSettings>
 #include <QUrl>
 #include <utility>
 
-Q_LOGGING_CATEGORY(deviceLog, "gsistat.device")
+Q_LOGGING_CATEGORY(deviceLog, "ancientpulse.device")
 
 namespace {
 QNetworkRequest requestFor(const QHostAddress &address, const QString &path, int timeout,
@@ -47,7 +47,7 @@ DeviceLink::DeviceLink(QObject *parent) : QObject(parent)
     serial_.setBaudRate(QSerialPort::Baud115200);
     serial_.setReadBufferSize(2048);
     network_.setProxy(QNetworkProxy::NoProxy);
-    hint_ = QHostAddress(QSettings().value("device/ip").toString());
+    hint_ = QHostAddress(profileSettings().value("device/ip").toString());
     discoveryEnabled_ = !qEnvironmentVariableIsSet("GSISTAT_TEST_NO_WIFI");
     if (discoveryEnabled_) udp_.bind(QHostAddress(QHostAddress::AnyIPv4), quint16(0));
     connect(&udp_, &QUdpSocket::readyRead, this, &DeviceLink::readDiscovery);
@@ -164,7 +164,7 @@ void DeviceLink::readDiscovery()
         wifiSeen_ = clock_.elapsed();
         if (hint_ != wifi_) {
             hint_ = wifi_;
-            QSettings().setValue("device/ip", wifi_.toString());
+            profileSettings().setValue("device/ip", wifi_.toString());
         }
         pump();
         emit changed();

@@ -1,7 +1,10 @@
 #include "pixel_text.h"
 
 #include "display_glyphs.h"
+#include "lowercase_glyphs.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QImage>
 #include <QQuickWindow>
 #include <QSGImageNode>
@@ -61,6 +64,28 @@ void PixelText::setPixelSize(int size)
     pixelSize_ = size;
     updateMetrics();
     emit pixelSizeChanged();
+}
+
+void PixelText::setLineSpacing(int spacing)
+{
+    spacing = qBound(0, spacing, 128);
+    if (lineSpacing_ == spacing) return;
+    lineSpacing_ = spacing;
+    updateMetrics();
+    emit lineSpacingChanged();
+}
+
+void PixelText::setPreserveCase(bool preserve)
+{
+    if (preserveCase_ == preserve) return;
+    preserveCase_ = preserve;
+    update();
+    emit preserveCaseChanged();
+}
+
+void PixelText::copyText() const
+{
+    QGuiApplication::clipboard()->setText(text_);
 }
 
 void PixelText::setHorizontalAlignment(Qt::Alignment alignment)
@@ -126,10 +151,12 @@ QStringList PixelText::lines(int columns) const
 
 void PixelText::updateMetrics()
 {
-    const qreal cell = cellSize() / dpr_;
-    setImplicitWidth(glyphWidth(text_.size()) * cell);
-    const int rowCount = overflow_ == Wrap ? int(lines(glyphCapacity(width() * dpr_, cellSize())).size()) : 1;
-    setImplicitHeight(qMax(qreal(pixelSize_), rowCount * (DISPLAY_GLYPH_HEIGHT + 1) * cell));
+    const int cell = cellSize();
+    setImplicitWidth(glyphWidth(text_.size()) * cell / dpr_);
+    const int rowCount = overflow_ == Wrap ? int(lines(glyphCapacity(width() * dpr_, cell)).size()) : 1;
+    const int height = rowCount * (DISPLAY_GLYPH_HEIGHT + 1) * cell +
+        qMax(0, rowCount - 1) * qRound(lineSpacing_ * dpr_);
+    setImplicitHeight(qMax(qreal(pixelSize_), height / dpr_));
     update();
 }
 
@@ -146,13 +173,17 @@ QSGNode *PixelText::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     }
     if (cell < 1) return nullptr;
 
-    const int maxRows = (qFloor(height() * dpr_ / cell + 0.0001) + 1) / (DISPLAY_GLYPH_HEIGHT + 1);
+    const int glyphHeight = DISPLAY_GLYPH_HEIGHT * cell;
+    const int stride = glyphHeight + cell + qRound(lineSpacing_ * dpr_);
+    const int availableHeight = qFloor(height() * dpr_ + 0.0001);
+    if (availableHeight < glyphHeight) return nullptr;
+    const int maxRows = 1 + (availableHeight - glyphHeight) / stride;
     const auto rows = lines(glyphCapacity(width() * dpr_, cell)).mid(0, maxRows);
     if (rows.isEmpty()) return nullptr;
     qsizetype longest = 0;
     for (const auto &row : rows) longest = qMax(longest, row.size());
-    const int stride = (DISPLAY_GLYPH_HEIGHT + 1) * cell;
-    QImage image(glyphWidth(longest) * cell, int(rows.size()) * stride - cell, QImage::Format_ARGB32_Premultiplied);
+    QImage image(glyphWidth(longest) * cell, int(rows.size() - 1) * stride + glyphHeight,
+        QImage::Format_ARGB32_Premultiplied);
     if (image.isNull()) return nullptr;
     image.fill(Qt::transparent);
     const auto ink = qPremultiply(color_.rgba());
@@ -165,7 +196,9 @@ QSGNode *PixelText::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         const auto &characters = rows.at(line);
         int start = qRound(alignedX(image.width() - glyphWidth(characters.size()) * cell));
         for (const auto character : characters) {
-            const auto *glyph = display_glyph(normalize(character));
+            const auto code = character.unicode();
+            const auto *glyph = preserveCase_ && code >= 'a' && code <= 'z'
+                ? lowercaseGlyphs[code - 'a'] : display_glyph(normalize(character));
             for (int row = 0; row < DISPLAY_GLYPH_HEIGHT; ++row) {
                 for (int col = 0; col < DISPLAY_GLYPH_WIDTH; ++col) {
                     if (!(glyph[row] & (16 >> col))) continue;

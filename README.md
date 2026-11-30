@@ -1,8 +1,8 @@
-# GSIstat Tracker
+# Ancient Pulse
 
 Windows-приложение принимает GSI из Dota 2, показывает матч и историю и автоматически отправляет снимки на ESP32-C3. ESP32 выводит статистику на ST7789 в альбомной ориентации 320×240.
 
-![Экран матча GSIstat Tracker](docs/dashboard.png)
+![Экран матча Ancient Pulse](docs/dashboard.png)
 
 ## Подключение
 
@@ -24,7 +24,7 @@ SCL и SDA на этом модуле обозначают линии SPI. Ко�
 
 ## Запуск на Windows
 
-1. Откройте `desktop/CMakeLists.txt` в Qt Creator. Выберите комплект **Desktop Qt 6.12 LLVM-MinGW 64-bit**, задайте каталог сборки внутри `build/` и запустите цель `GSIstatTracker`. Интерфейс реализован на Qt Quick и QML.
+1. Откройте `desktop/CMakeLists.txt` в Qt Creator. Выберите комплект **Desktop Qt 6.12 LLVM-MinGW 64-bit**, задайте каталог сборки внутри `build/` и запустите цель `AncientPulse`. Интерфейс реализован на Qt Quick и QML.
 2. Подключите ESP32 по USB для первого запуска. Приложение найдёт Dota 2 в библиотеках Steam, установит конфиг GSI и привяжет устройство по токену. Если старый Python-мост запущен, завершите его, чтобы освободить порт 8080 и COM. При закрытии окна приложение продолжает работать в трее. Запуск с Windows включается на вкладке **Устройство**.
 3. В свойствах Dota 2 должен быть параметр запуска `-gamestateintegration`. Если приложение впервые установило или изменило конфиг, перезапустите игру. Dota 2 всегда отправляет пакеты на `http://127.0.0.1:8080/gsi`. [Пример GSI-конфига в репозитории Valve](https://github.com/ValveSoftware/Dota-2/issues/2333)
 4. На вкладке **Устройство** считайте параметры с ESP32, сохраните сеть Wi-Fi 2,4 ГГц и настройки экрана. Приложение отдаёт приоритет USB и переходит на обнаруженное по Wi-Fi устройство при его отключении. Когда USB возвращается, приложение снова использует его. Конфиг игры при переходе не меняется. ESP32 можно питать от другого устройства.
@@ -39,8 +39,8 @@ cmake -S desktop -B build/desktop-llvm -G Ninja -DCMAKE_MAKE_PROGRAM=C:/Qt/Tools
 cmake --build build/desktop-llvm
 ctest --test-dir build/desktop-llvm --output-on-failure
 cmake -E make_directory build/windows
-cmake -E copy build/desktop-llvm/GSIstatTracker.exe build/windows/GSIstatTracker.exe
-& "$qt/bin/windeployqt.exe" --debug --qmldir desktop/qml build/windows/GSIstatTracker.exe
+cmake -E copy build/desktop-llvm/AncientPulse.exe build/windows/AncientPulse.exe
+& "$qt/bin/windeployqt.exe" --debug --qmldir desktop/qml build/windows/AncientPulse.exe
 ~~~
 
 В комплекте Qt 6.12 LLVM-MinGW на этой машине `windeployqt` помечает поставляемые плагины как debug. Флаг относится к выбору плагинов Qt. Приложение в команде выше собирается в Release.

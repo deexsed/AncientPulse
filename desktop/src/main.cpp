@@ -16,6 +16,11 @@
 #include <QWindow>
 #include <QStandardPaths>
 
+namespace {
+constexpr auto productName = "Ancient Pulse";
+
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -23,11 +28,11 @@ int main(int argc, char *argv[])
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
 #endif
-    app.setOrganizationName("GSIstat");
-    app.setApplicationName("GSIstat Tracker");
+    app.setApplicationName(productName);
+    app.setApplicationDisplayName(productName);
     const int fontId = QFontDatabase::addApplicationFont(":/assets/gsistat-controls.ttf");
     const auto families = QFontDatabase::applicationFontFamilies(fontId);
-    if (families.isEmpty()) qWarning("Could not load the GSIstat control font");
+    if (families.isEmpty()) qWarning("Could not load the pixel control font");
     QFont controls = families.isEmpty() ? app.font() : QFont(families.first());
     controls.setPixelSize(15);
     controls.setHintingPreference(QFont::PreferFullHinting);
@@ -38,13 +43,13 @@ int main(int argc, char *argv[])
     app.setWindowIcon(icon);
     const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (directory.isEmpty() || !QDir().mkpath(directory)) {
-        QMessageBox::critical(nullptr, "GSIstat Tracker", QObject::tr("Could not create the application data folder."));
+        QMessageBox::critical(nullptr, productName, QObject::tr("Could not create the application data folder."));
         return 1;
     }
     QLockFile lock(QDir(directory).filePath("tracker.lock"));
     lock.setStaleLockTime(0);
     if (!lock.tryLock()) {
-        QMessageBox::information(nullptr, "GSIstat Tracker", QObject::tr("Tracker is already running or its data folder is unavailable."));
+        QMessageBox::information(nullptr, productName, QObject::tr("Tracker is already running or its data folder is unavailable."));
         return 1;
     }
     const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
@@ -55,7 +60,7 @@ int main(int argc, char *argv[])
     engine.setInitialProperties({{"session", QVariant::fromValue(&session)},
         {"canHide", trayAvailable}, {"font", controls},
         {"visible", !trayAvailable || !app.arguments().contains("--tray")}});
-    engine.loadFromModule("GSIstat.Tracker", "Main");
+    engine.loadFromModule("AncientPulse", "Main");
     if (engine.rootObjects().isEmpty()) return 1;
     auto *window = qobject_cast<QWindow *>(engine.rootObjects().first());
     if (!window) return 1;
@@ -63,7 +68,7 @@ int main(int argc, char *argv[])
     menu.setFont(controls);
     QSystemTrayIcon tray(icon);
     tray.setContextMenu(&menu);
-    tray.setToolTip(app.applicationName());
+    tray.setToolTip(app.applicationDisplayName());
     const auto open = [window] { window->showNormal(); window->raise(); window->requestActivate(); };
     menu.addAction(QObject::tr("Open"), &app, open);
     menu.addAction(QObject::tr("Quit"), &app, &QApplication::quit);

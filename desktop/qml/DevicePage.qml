@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
-import GSIstat.Tracker
+import AncientPulse
 
 ScrollView {
     id: page
@@ -42,6 +42,7 @@ ScrollView {
         title: qsTr("Install firmware?")
         standardButtons: Dialog.Ok | Dialog.Cancel
         modal: true
+        background: PixelFrame { stroke: Theme.blue }
         HudText {
             text: qsTr("The ESP32 will restart once the image is verified.")
             overflow: PixelText.Wrap
@@ -61,7 +62,7 @@ ScrollView {
                 RowLayout {
                     Layout.fillWidth: true
                     HudText { text: qsTr("Connection diagnostics"); pixelSize: 20; Layout.fillWidth: true }
-                    Button {
+                    PixelButton {
                         id: copy
                         text: copyReset.running ? qsTr("Copied") : qsTr("Copy report")
                         onClicked: { page.session.copyDiagnostics(); copyReset.restart() }
@@ -86,7 +87,7 @@ ScrollView {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         padding: 12
-                        background: Rectangle { radius: 9; color: Theme.tile }
+                        background: PixelFrame { fill: Theme.tile }
                         ColumnLayout {
                             anchors.fill: parent
                             HudText { text: qsTr("Dota 2 packets"); color: Theme.muted }
@@ -102,7 +103,7 @@ ScrollView {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         padding: 12
-                        background: Rectangle { radius: 9; color: Theme.tile }
+                        background: PixelFrame { fill: Theme.tile }
                         ColumnLayout {
                             anchors.fill: parent
                             HudText { text: qsTr("ESP32 acknowledgements"); color: Theme.muted }
@@ -126,7 +127,7 @@ ScrollView {
                     color: Theme.gold
                     text: qsTr("Connect the ESP32 with a data cable, or put both devices on the same Wi-Fi network.")
                 }
-                CheckBox {
+                PixelCheckBox {
                     text: qsTr("Start in the tray with Windows")
                     checked: page.status.autostart
                     onClicked: page.session.setAutostart(checked)
@@ -141,8 +142,8 @@ ScrollView {
                 HudText { text: qsTr("ESP32 settings"); pixelSize: 20 }
                 RowLayout {
                     Layout.fillWidth: true
-                    TextField { id: ssid; Layout.fillWidth: true; placeholderText: qsTr("2.4 GHz Wi-Fi network"); maximumLength: 32 }
-                    TextField {
+                    PixelField { id: ssid; Layout.fillWidth: true; placeholderText: qsTr("2.4 GHz Wi-Fi network"); maximumLength: 32 }
+                    PixelField {
                         id: password
                         Layout.fillWidth: true
                         placeholderText: qsTr("New Wi-Fi password")
@@ -155,9 +156,9 @@ ScrollView {
                     columns: width >= 670 ? 4 : 2
                     rowSpacing: 6
                     HudText { text: qsTr("Screen timeout (seconds)"); Layout.fillWidth: true }
-                    SpinBox { id: idle; from: 15; to: 3600; value: 120; editable: true; Accessible.name: qsTr("Screen timeout in seconds") }
+                    PixelSpinBox { id: idle; from: 15; to: 3600; value: 120; editable: true; Accessible.name: qsTr("Screen timeout in seconds") }
                     HudText { text: qsTr("Low-health threshold (%)"); Layout.fillWidth: true }
-                    SpinBox { id: hp; from: 5; to: 75; value: 25; editable: true; Accessible.name: qsTr("Low-health threshold in percent") }
+                    PixelSpinBox { id: hp; from: 5; to: 75; value: 25; editable: true; Accessible.name: qsTr("Low-health threshold in percent") }
                 }
                 GridLayout {
                     Layout.fillWidth: true
@@ -165,15 +166,15 @@ ScrollView {
                     Repeater {
                         id: notices
                         model: [qsTr("Items"), qsTr("Assists"), qsTr("Level up"), qsTr("Kills"), qsTr("Deaths"), qsTr("Low health")]
-                        CheckBox {
+                        PixelCheckBox {
                             required property string modelData
                             text: modelData
                             checked: true
                         }
                     }
                 }
-                CheckBox { id: recover; text: qsTr("Set up using the ESP32 recovery network") }
-                TextField {
+                PixelCheckBox { id: recover; text: qsTr("Set up using the ESP32 recovery network") }
+                PixelField {
                     id: recovery
                     Layout.fillWidth: true
                     visible: recover.checked
@@ -183,9 +184,9 @@ ScrollView {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Button { text: qsTr("Read from ESP32"); onClicked: page.session.loadPreferences(recover.checked ? recovery.text : "") }
+                    PixelButton { text: qsTr("Read from ESP32"); onClicked: page.session.loadPreferences(recover.checked ? recovery.text : "") }
                     Item { Layout.fillWidth: true }
-                    Button {
+                    PixelButton {
                         text: qsTr("Save settings")
                         enabled: recover.checked ? recovery.text.length === 12 : page.session.preferences.idle !== undefined
                         onClicked: {
@@ -207,11 +208,22 @@ ScrollView {
             ColumnLayout {
                 anchors.fill: parent
                 HudText { text: qsTr("Firmware update"); pixelSize: 20 }
-                Button { text: qsTr("Choose firmware"); enabled: page.status.progress < 0; onClicked: firmware.open() }
+                PixelButton { text: qsTr("Choose firmware"); enabled: page.status.progress < 0; onClicked: firmware.open() }
                 ProgressBar {
                     Layout.fillWidth: true
                     visible: page.status.progress >= 0
+                    id: uploadProgress
                     from: 0; to: 100; value: Math.max(0, page.status.progress)
+                    implicitHeight: 10
+                    background: PixelFrame { fill: Theme.background; step: 2 }
+                    contentItem: Item {
+                        Rectangle {
+                            x: 2; y: 2
+                            width: Math.floor(Math.max(0, parent.width - 4) * uploadProgress.visualPosition)
+                            height: Math.max(0, parent.height - 4)
+                            color: Theme.blue
+                        }
+                    }
                 }
             }
         }

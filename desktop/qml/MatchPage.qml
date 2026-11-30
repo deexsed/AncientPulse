@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import GSIstat.Tracker
+import AncientPulse
 
 ScrollView {
     id: page
@@ -69,7 +69,7 @@ ScrollView {
                 spacing: 13
                 RowLayout {
                     Layout.fillWidth: true
-                    Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 4; color: Theme.gold }
+                    Rectangle { implicitWidth: 8; implicitHeight: 8; color: Theme.gold }
                     HudText {
                         text: page.session.status.gsiAge < 0 ? qsTr("Waiting for Dota 2")
                             : page.session.status.gsiAge >= 8 ? qsTr("Dota 2 feed interrupted") : qsTr("Ready for a match")
@@ -88,7 +88,7 @@ ScrollView {
                         : page.session.status.gsiAge >= 8 ? qsTr("The dashboard will resume when Dota 2 sends fresh data.")
                         : qsTr("Start a match or open a hero demo.")
                 }
-                Button {
+                PixelButton {
                     id: diagnostics
                     text: qsTr("Open connection diagnostics")
                     contentItem: HudText {
@@ -108,9 +108,8 @@ ScrollView {
             visible: page.active
             padding: 0
             implicitHeight: 169
-            background: Rectangle {
-                color: Theme.surface
-                radius: 14
+            background: PixelFrame {
+                fill: Theme.surface
             }
             Item {
                 anchors.fill: parent
@@ -254,14 +253,13 @@ ScrollView {
                         rowSpacing: 8
                         Repeater {
                             model: page.match.cooldowns ?? []
-                            Rectangle {
+                            PixelFrame {
                                 id: timing
                                 required property var modelData
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 1
                                 implicitHeight: 64
-                                radius: 8
-                                color: Theme.tile
+                                fill: Theme.tile
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.margins: 7
