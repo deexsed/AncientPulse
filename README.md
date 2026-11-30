@@ -56,6 +56,10 @@ cmake --build build/ancient-pulse --target windows_installer
 
 Цель `windows_installer` запускает `qdeploy`, собирает офлайн-установщик и создаёт контрольную сумму SHA-256. Оба файла появляются в `build/ancient-pulse/windows/Release/`. Для переносимой сборки запустите цель `qdeploy` и открывайте `windows/Release/runtime/bin/AncientPulse.exe` из каталога сборки. [Развёртывание Qt](https://doc.qt.io/qt-6/cmake-deployment.html) · [Qt Installer Framework](https://doc.qt.io/qtinstallerframework/)
 
+### Публикация на GitHub
+
+Добавьте в [CHANGELOG.md](CHANGELOG.md) раздел с точным именем будущего тега, например `## [0.1.0-beta]`. Числовая часть тега должна совпадать с версией в `desktop/CMakeLists.txt`. После отправки тега вида `0.1.0-beta` или `0.1.0-rc.1` GitHub Actions опубликует pre-release с Windows-установщиком и [архивом прошивки ESP32-C3](docs/firmware-release.md).
+
 ### Прошивка ESP32-C3
 
 Откройте терминал ESP-IDF 6.1 в каталоге проекта. При переходе со старой прошивки нужна полная запись через USB, чтобы установить загрузчик и таблицу двух OTA-слотов. Перед прошивкой выйдите из Windows-приложения через меню трея, чтобы освободить COM-порт.

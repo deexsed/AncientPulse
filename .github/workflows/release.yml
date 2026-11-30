@@ -1,0 +1,147 @@
+name: Release Ancient Pulse
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.ref_name }}
+
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 tools/release_notes.py "$RELEASE_TAG" temp/release-notes.md
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-notes
+          path: temp/release-notes.md
+          if-no-files-found: error
+
+  windows:
+    needs: notes
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Qt, LLVM-MinGW and Qt Installer Framework
+        shell: pwsh
+        run: |
+          $toolTemp = Join-Path $env:GITHUB_WORKSPACE 'temp/tools'
+          New-Item -ItemType Directory -Force $toolTemp | Out-Null
+          $env:TEMP = $toolTemp
+          $env:TMP = $toolTemp
+          Push-Location $toolTemp
+          python -m pip install 'aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $qtRoot = Join-Path $env:GITHUB_WORKSPACE 'temp/Qt'
+          python -m aqt install-qt windows desktop 6.12.0 win64_llvm_mingw -m qtserialport -O $qtRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m aqt install-tool windows desktop tools_llvm_mingw2217 qt.tools.win64_llvm_mingw2217 -O $qtRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m aqt install-tool windows desktop tools_ifw qt.tools.ifw.411 -O $qtRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          $qt = Join-Path $qtRoot '6.12.0/llvm-mingw_64'
+          $compiler = Join-Path $qtRoot 'Tools/llvm-mingw2217_64/bin'
+          $ifw = Join-Path $qtRoot 'Tools/QtInstallerFramework/4.11'
+          if (!(Test-Path "$qt/lib/cmake/Qt6/Qt6Config.cmake")) { throw 'Qt LLVM-MinGW kit is missing' }
+          if (!(Test-Path "$compiler/clang++.exe")) { throw 'LLVM-MinGW compiler is missing' }
+          if (!(Test-Path "$ifw/bin/binarycreator.exe")) { throw 'Qt Installer Framework is missing' }
+          "QT_ROOT=$qt" >> $env:GITHUB_ENV
+          "QT_IFW_ROOT=$ifw" >> $env:GITHUB_ENV
+          "LLVM_MINGW_BIN=$compiler" >> $env:GITHUB_ENV
+          "$qt/bin" >> $env:GITHUB_PATH
+          "$compiler" >> $env:GITHUB_PATH
+
+      - name: Configure and build Windows release
+        shell: pwsh
+        run: |
+          cmake -S desktop -B build/windows-release -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DCMAKE_C_COMPILER=$env:LLVM_MINGW_BIN/clang.exe" "-DCMAKE_CXX_COMPILER=$env:LLVM_MINGW_BIN/clang++.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/windows-release --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/windows-release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/windows-release --target windows_installer
+
+      - name: Stage Windows installer
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem build/windows-release/windows/Release -Filter '*-Setup.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one Windows installer' }
+          New-Item -ItemType Directory -Force build/release | Out-Null
+          Copy-Item -LiteralPath $installer[0].FullName -Destination "build/release/AncientPulse-$env:RELEASE_TAG-Windows-x64-Setup.exe"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-installer
+          path: build/release/*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  firmware:
+    needs: notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build clean ESP32-C3 firmware
+        shell: bash
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$PWD:/project" --workdir /project espressif/idf:v6.1 \
+            idf.py -C firmware -B build/firmware build merge-bin
+      - name: Stage bootloader and OTA images
+        shell: bash
+        run: |
+          mkdir -p build/release temp/firmware-release
+          cp build/firmware/merged-binary.bin temp/firmware-release/AncientPulse-ESP32-C3-Full.bin
+          cp build/firmware/gsistat_tracker.bin temp/firmware-release/AncientPulse-ESP32-C3-OTA.bin
+          cp docs/firmware-release.md temp/firmware-release/README.md
+          zip -j "build/release/AncientPulse-$RELEASE_TAG-ESP32-C3.zip" temp/firmware-release/*
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: esp32-firmware
+          path: build/release/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [notes, windows, firmware]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          path: build/release
+          merge-multiple: true
+      - name: Publish pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease \
+            --title "Ancient Pulse $RELEASE_TAG" \
+            --notes-file build/release/release-notes.md \
+            "build/release/AncientPulse-$RELEASE_TAG-Windows-x64-Setup.exe" \
+            "build/release/AncientPulse-$RELEASE_TAG-ESP32-C3.zip"
