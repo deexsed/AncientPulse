@@ -88,18 +88,21 @@ QVariantList rows(const QJsonObject &values, bool abilities, const MatchHistory 
     return result;
 }
 
-QVariantList eventRows(const QList<MatchHistory::Event> &events)
+QVariantList eventRows(const QList<MatchHistory::Event> &events, bool historical = false)
 {
     const QMap<QString, QString> labels{{"kills", QObject::tr("Kill")}, {"deaths", QObject::tr("Death")},
         {"assists", QObject::tr("Assist")}, {"level", QObject::tr("Level up")},
-        {"item", QObject::tr("Item acquired")}, {"ultimate", QObject::tr("Ultimate ready")},
+        {"item", historical ? QObject::tr("Item first observed") : QObject::tr("Item acquired")}, {"ultimate", QObject::tr("Ultimate ready")},
         {"item_ready", QObject::tr("Item ready")}, {"low_hp", QObject::tr("Low health")},
-        {"finish", QObject::tr("Match ended")}};
+        {"finish", QObject::tr("Match ended")}, {"roshan_killed", QObject::tr("Roshan slain")},
+        {"aegis_picked_up", QObject::tr("Aegis picked up")}, {"aegis_denied", QObject::tr("Aegis denied")},
+        {"tormentor_killed", QObject::tr("Tormentor slain")}};
     QVariantList result;
     for (const auto &event : events) {
         const bool named = event.kind == "item" || event.kind == "ultimate" || event.kind == "item_ready";
-        result.append(QVariantMap{{"time", timeText(event.clock)}, {"kind", event.kind},
-            {"label", labels.value(event.kind, event.kind)}, {"detail", named ? words(event.detail) : event.detail}});
+        result.append(QVariantMap{{"time", timeText(event.clock)}, {"clock", event.clock}, {"kind", event.kind},
+            {"label", labels.value(event.kind, event.kind)}, {"detail", named ? words(event.detail) : event.detail},
+            {"keyItem", historical ? event.keyItem() : QString()}});
     }
     return result;
 }
@@ -155,6 +158,7 @@ QSettings startRegistry()
 {
     return QSettings("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", QSettings::NativeFormat);
 }
+
 }
 
 TrackerSession::TrackerSession(const QString &directory)
@@ -189,7 +193,6 @@ TrackerSession::TrackerSession(const QString &directory)
     if (!steam_.token.isEmpty() && listening_) installConfig(steam_.token);
     else configStatus_ = steam_.path.isEmpty() ? tr("Dota 2 was not found in Steam") : tr("Connect your ESP32 over USB to pair it");
     refreshStatus();
-    refreshHistory();
 }
 
 void TrackerSession::installConfig(const QByteArray &token)
@@ -365,38 +368,83 @@ void TrackerSession::uploadFirmware(const QUrl &file)
     device_.uploadFirmware(file.toLocalFile());
 }
 
-void TrackerSession::refreshHistory()
+QVariantMap TrackerSession::historyPage(const QString &term, const QString &outcome, int days, int page) const
 {
-    QVariantList next;
-    for (const auto &match : history_.matches()) {
-        const QString result = match.result == "win" ? tr("Won") : match.result == "loss" ? tr("Lost") :
-            match.result == "finished" ? tr("Finished") : tr("Result unavailable");
-        next.append(QVariantMap{{"id", match.id}, {"hero", words(match.hero)}, {"heroKey", match.hero},
+    constexpr int pageSize = 40;
+    const auto since = days == 7 || days == 30 ? QDateTime::currentDateTime().addDays(-days).toSecsSinceEpoch() : 0;
+    const MatchHistory::Filter filter{term.trimmed(), outcome, since};
+    const auto stats = history_.summary({filter.term, {}, filter.since});
+    const int count = outcome.isEmpty() ? stats.count : history_.summary(filter).count;
+    const int lastPage = qMax(0, (count - 1) / pageSize);
+    const int index = qBound(0, page, lastPage);
+    QVariantList rows;
+    for (const auto &match : history_.matches(filter, pageSize, index * pageSize)) {
+        const QString result = match.result == "win" ? tr("Win") : match.result == "loss" ? tr("Loss") :
+            match.result == "finished" ? tr("Outcome unknown") : tr("Result unavailable");
+        const auto date = match.firstSeen.isValid() ? match.firstSeen : match.updated;
+        const auto formatted = QLocale().toString(date, QLocale::ShortFormat);
+        rows.append(QVariantMap{{"id", match.id}, {"hero", words(match.hero)}, {"heroKey", match.hero},
             {"result", result}, {"resultKey", match.result},
-            {"duration", match.duration < 0 ? "—" : timeText(match.duration)}, {"kda", match.kda},
-            {"gpm", match.gpm < 0 ? "—" : QLocale().toString(match.gpm)},
+            {"duration", match.duration < 0 ? "—" : timeText(match.duration)}, {"seconds", match.duration},
+            {"kda", match.kda}, {"gpm", match.gpm < 0 ? "—" : QLocale().toString(match.gpm)},
             {"net", match.net.gold < 0 ? "—" : QLocale().toString(match.net.gold)},
-            {"netEstimated", match.net.estimated},
-            {"updated", QLocale().toString(match.updated, QLocale::ShortFormat)}});
+            {"netEstimated", match.net.estimated && match.net.gold >= 0},
+            {"date", match.firstSeen.isValid() ? formatted : tr("Updated %1").arg(formatted)}});
     }
-    if (matches_ != next) {
-        matches_ = next;
-        emit historyChanged();
-    }
+    const int decided = stats.wins + stats.losses;
+    return {{"rows", rows}, {"count", stats.count}, {"wins", stats.wins}, {"losses", stats.losses},
+        {"decided", decided}, {"winRate", decided ? tr("%1%").arg(QLocale().toString(100.0 * stats.wins / decided, 'f', 1)) : "—"},
+        {"gpm", stats.averageGpm >= 0 ? QLocale().toString(qRound(stats.averageGpm)) : "—"},
+        {"index", index}, {"pages", lastPage + 1}, {"filteredCount", count}};
 }
 
-QVariantList TrackerSession::timeline(const QString &matchId) const
+QVariantMap TrackerSession::historyDetails(const QString &matchId) const
 {
-    return eventRows(history_.events(matchId));
+    QVariantList points;
+    for (const auto &sample : history_.samples(matchId)) {
+        points.append(QVariantMap{{"clock", sample.clock}, {"time", timeText(sample.clock)},
+            {"hits", sample.hits}, {"net", sample.net.gold}, {"estimated", sample.net.estimated}});
+    }
+    return {{"points", points}, {"events", eventRows(history_.events(matchId), true)}};
+}
+
+QVariantList TrackerSession::historyComparison(const QString &matchId) const
+{
+    const auto match = history_.match(matchId);
+    if (!match) return {};
+    QVariantList rows;
+    const auto timing = [](double seconds) {
+        if (seconds == qRound(seconds)) return timeText(qRound(seconds));
+        return timeText(int(seconds)) + QLocale().decimalPoint() + '5';
+    };
+    for (const auto &entry : history_.benchmarks(*match)) {
+        const bool hits = entry.item.isEmpty();
+        rows.append(QVariantMap{{"label", hits ? tr("Last hits near 10:00") : words(entry.item)},
+            {"current", hits ? QLocale().toString(entry.current) : timeText(entry.current)},
+            {"median", hits ? QLocale().toString(entry.median, 'f', entry.median == qRound(entry.median) ? 0 : 1)
+                            : timing(entry.median)},
+            {"count", entry.count}});
+    }
+    return rows;
+}
+
+void TrackerSession::copyMatchId(const QString &matchId) const
+{
+    if (!matchId.isEmpty()) QGuiApplication::clipboard()->setText(matchId);
 }
 
 void TrackerSession::exportMatch(const QString &matchId, const QUrl &file)
 {
     if (!file.isLocalFile()) return;
-    const auto matches = history_.matches();
-    const auto match = std::find_if(matches.cbegin(), matches.cend(), [&](const auto &row) { return row.id == matchId; });
-    if (match == matches.cend()) {
+    const auto match = history_.match(matchId);
+    if (!match) {
         setOperation(false, tr("This match is no longer in history"));
+        return;
+    }
+    bool eventsOk = false;
+    const auto events = history_.events(matchId, &eventsOk);
+    if (!eventsOk) {
+        setOperation(false, tr("Could not read match events"));
         return;
     }
     QSaveFile output(file.toLocalFile());
@@ -419,7 +467,7 @@ void TrackerSession::exportMatch(const QString &matchId, const QUrl &file)
             QString::number(match->gpm), match->net.gold < 0 ? QString() : QString::number(match->net.gold),
             match->net.gold < 0 ? QString() : match->net.estimated ? "Yes" : "No"}) &&
         line({"Time", "Event", "Detail"});
-    for (const auto &event : timeline(matchId)) {
+    for (const auto &event : eventRows(events, true)) {
         const auto data = event.toMap();
         ok = ok && line({data.value("time").toString(), data.value("label").toString(), data.value("detail").toString()});
     }

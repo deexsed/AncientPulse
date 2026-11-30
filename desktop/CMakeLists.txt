@@ -28,7 +28,7 @@ qt_add_qml_module(AncientPulse
     URI AncientPulse
     QML_FILES qml/Main.qml qml/MatchPage.qml qml/HistoryPage.qml qml/DevicePage.qml qml/Panel.qml
               qml/Theme.qml qml/VitalBar.qml qml/LoadoutSlot.qml qml/EconomyChart.qml
-              qml/EventFeed.qml qml/HudText.qml
+              qml/EventFeed.qml qml/HudText.qml qml/HistoryChart.qml
               qml/PixelFrame.qml qml/PixelButton.qml qml/PixelField.qml qml/PixelComboBox.qml
               qml/PixelCheckBox.qml qml/PixelSpinBox.qml
 )
@@ -63,7 +63,8 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
     add_test(NAME desktop_objectives COMMAND tracker_desktop_tests --objectives-only
         "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
-
+    add_test(NAME desktop_history COMMAND tracker_desktop_tests --history-only
+        "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
     qt_add_executable(pixel_text_tests
         tests/pixel_text_tests.cpp src/pixel_text.cpp src/pixel_text.h ../protocol/display_glyphs.c)
     target_include_directories(pixel_text_tests PRIVATE src ../protocol)

@@ -8,6 +8,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
+#include <QSqlQuery>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -235,11 +236,90 @@ int checkNetWorthObservations(const QString &temp)
     }
     return 0;
 }
+int checkHistory(const QString &root)
+{
+    if (!QDir().mkpath(root)) return 80;
+    QTemporaryDir temporary(QDir(root).filePath("history-XXXXXX"));
+    if (!temporary.isValid()) return 80;
+    const auto path = temporary.filePath("matches.sqlite");
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", "legacy-history");
+        db.setDatabaseName(path);
+        if (!db.open()) return 81;
+        QSqlQuery query(db);
+        if (!query.exec("CREATE TABLE matches(id TEXT PRIMARY KEY, updated INTEGER NOT NULL, hero TEXT,"
+                        "result TEXT, duration INTEGER, kills INTEGER, deaths INTEGER, assists INTEGER, gpm INTEGER, net INTEGER)") ||
+            !query.exec("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<160) "
+                        "INSERT INTO matches SELECT i,1000+i,'npc_dota_hero_axe',"
+                        "CASE WHEN i%2=0 THEN 'win' END,600,1,2,3,400,5000 FROM n") ||
+            !query.exec("CREATE TABLE events(seq INTEGER PRIMARY KEY, match_id TEXT NOT NULL,"
+                        "clock INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)") ||
+            !query.exec("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<525) "
+                        "INSERT INTO events SELECT i,'1',i,'deaths','+1' FROM n")) return 82;
+    }
+    QSqlDatabase::removeDatabase("legacy-history");
+
+    MatchHistory history(path);
+    if (!history.isOpen()) return 83;
+    const MatchHistory::Filter allAxe{"AXE", {}, 0};
+    const auto stats = history.summary(allAxe);
+    const auto oldest = history.matches(allAxe, 40, 120);
+    const auto one = history.match("1");
+    if (stats.count != 160 || stats.wins != 80 || stats.losses != 0 || stats.averageGpm != 400 ||
+        oldest.size() != 40 || oldest.last().id != "1" || !one || one->firstSeen.isValid() ||
+        !history.samples("1").isEmpty()) return 84;
+    if (history.summary({"axe", "unknown", 1100}).count != 30 ||
+        history.summary({"160", "win", 1160}).count != 1) return 85;
+    bool ok = false;
+    const auto events = history.events("1", &ok);
+    if (!ok || events.size() != 525 || events.last().clock != 525) return 86;
+
+    const auto record = [&](const QString &id, int lastHits, int minuteGap, int itemAt) {
+        QJsonObject map{{"matchid", id}, {"game_state", "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"}};
+        const QJsonObject hero{{"name", "npc_dota_hero_axe"}};
+        QJsonObject player{{"team_name", "radiant"}, {"gpm", 500}, {"net_worth", 4567}, {"last_hits", lastHits}};
+        QJsonObject items{{"slot0", QJsonObject{{"name", "item_empty"}}}};
+        const QJsonArray objectives{QJsonObject{{"event_type", "roshan_killed"}, {"game_time", 142}}};
+        const auto accept = [&](int clock, qint64 tick, bool objectivesReady) {
+            map.insert("clock_time", clock);
+            map.insert("game_time", clock + 70);
+            history.accept({{"map", map}, {"player", player}, {"hero", hero}, {"items", items},
+                {"events", objectivesReady ? objectives : QJsonArray{}}}, tick);
+        };
+        for (int minute = 0; minute <= 10; ++minute) {
+            if (minute == minuteGap) continue;
+            accept(minute * 60, minute * 1000 + 1, minute >= 2);
+            if (minute == itemAt / 60) {
+                items.insert("slot0", QJsonObject{{"name", "item_blink"}});
+                accept(itemAt, minute * 1000 + 10, true);
+            }
+        }
+        map.insert("game_state", "DOTA_GAMERULES_STATE_POST_GAME");
+        map.insert("win_team", "radiant");
+        accept(610, 11000, true);
+    };
+    record("301", 42, -1, 122);
+    record("302", 46, -1, 185);
+    record("303", 48, 1, 129);
+    const auto current = history.match("301");
+    if (!current || !current->firstSeen.isValid() || current->result != "win") return 87;
+    const auto samples = history.samples("301");
+    const auto moments = history.events("301");
+    if (samples.size() != 11 || samples.last().clock != 600 || samples.last().hits != 42 ||
+        moments.size() != 3 || moments.first().kind != "roshan_killed" || moments.first().clock != 72 ||
+        moments.last().kind != "finish") return 88;
+    const auto comparisons = history.benchmarks(*current);
+    if (comparisons.size() != 2 || comparisons[0].count != 2 || comparisons[0].median != 47 ||
+        comparisons[1].item != "blink" || comparisons[1].count != 1 || comparisons[1].median != 185) return 89;
+    return 0;
+}
+
 }
 
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
+    if (argc == 3 && app.arguments().at(1) == "--history-only") return checkHistory(app.arguments().at(2));
     if (argc == 3 && app.arguments().at(1) == "--objectives-only") return checkObjectivePacket(app.arguments().at(2));
     if (argc == 3 && app.arguments().at(1) == "--economy-only") {
         if (const int result = checkNetWorthPacket()) return result;

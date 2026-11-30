@@ -18,14 +18,12 @@ class TrackerSession final : public QObject
     Q_PROPERTY(QVariantList liveEvents READ liveEvents NOTIFY liveEventsChanged)
     Q_PROPERTY(QVariantList trend READ trend NOTIFY trendChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY preferencesChanged)
-    Q_PROPERTY(QVariantList matches READ matches NOTIFY historyChanged)
 
 public:
     explicit TrackerSession(const QString &directory);
     QVariantMap status() const { return status_; }
     QVariantMap match() const { return match_; }
     QVariantMap preferences() const { return preferences_; }
-    QVariantList matches() const { return matches_; }
     LoadoutModel *abilities() { return &abilities_; }
     LoadoutModel *items() { return &items_; }
     QVariantList liveEvents() const { return liveEvents_; }
@@ -34,8 +32,11 @@ public:
     Q_INVOKABLE void loadPreferences(const QString &recoveryKey);
     Q_INVOKABLE void savePreferences(const QVariantMap &changes, const QString &recoveryKey);
     Q_INVOKABLE void uploadFirmware(const QUrl &file);
-    Q_INVOKABLE void refreshHistory();
-    Q_INVOKABLE QVariantList timeline(const QString &matchId) const;
+    Q_INVOKABLE double historyRevision() const { return double(history_.revision()); }
+    Q_INVOKABLE QVariantMap historyPage(const QString &term, const QString &outcome, int days, int page) const;
+    Q_INVOKABLE QVariantMap historyDetails(const QString &matchId) const;
+    Q_INVOKABLE QVariantList historyComparison(const QString &matchId) const;
+    Q_INVOKABLE void copyMatchId(const QString &matchId) const;
     Q_INVOKABLE void exportMatch(const QString &matchId, const QUrl &file);
     Q_INVOKABLE void copyDiagnostics() const;
     Q_INVOKABLE void setAutostart(bool enabled);
@@ -43,7 +44,6 @@ public:
 signals:
     void statusChanged();
     void matchChanged();
-    void historyChanged();
     void liveEventsChanged();
     void trendChanged();
     void preferencesChanged();
@@ -64,7 +64,7 @@ private:
     SteamConfig steam_;
     QElapsedTimer clock_;
     QVariantMap status_, match_, preferences_;
-    QVariantList matches_, liveEvents_, trend_;
+    QVariantList liveEvents_, trend_;
     LoadoutModel abilities_, items_;
     QMap<int, Minute> minutes_;
     QByteArray recoveryToken_;
