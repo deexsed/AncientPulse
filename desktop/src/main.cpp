@@ -1,8 +1,12 @@
 #include "atlas_images.h"
+#include "profile_settings.h"
+#include "steam_config.h"
 #include "tracker_session.h"
 
 #include <QApplication>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QIcon>
 #include <QLockFile>
@@ -11,6 +15,7 @@
 #include <QLocale>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QStyleHints>
 #include <QSystemTrayIcon>
 #include <QWindow>
@@ -19,10 +24,50 @@
 namespace {
 constexpr auto productName = "Ancient Pulse";
 
+#ifdef Q_OS_WIN
+int removeProfile()
+{
+    const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (directory.isEmpty()) return 1;
+    const QFileInfo profileInfo(directory);
+    if (profileInfo.isSymLink() || profileInfo.isJunction() || !QDir().mkpath(directory)) return 1;
+
+    const QDir profile(directory);
+    QLockFile lock(profile.filePath("tracker.lock"));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock() || !SteamConfig::removeInstalled()) return 1;
+
+    QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      QSettings::NativeFormat);
+    startup.remove("AncientPulse");
+    startup.sync();
+    if (startup.status() != QSettings::NoError) return 1;
+
+    for (const auto &entry : profile.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot |
+                                                   QDir::Hidden | QDir::System)) {
+        if (entry.fileName() == "tracker.lock") continue;
+        const bool removed = entry.isDir() && !entry.isSymLink() && !entry.isJunction()
+            ? QDir(entry.absoluteFilePath()).removeRecursively() : QFile::remove(entry.absoluteFilePath());
+        if (!removed) return 1;
+    }
+    lock.unlock();
+    return QDir().rmdir(directory) ? 0 : 1;
+}
+#endif
 }
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_WIN
+    if (argc == 2 && QByteArrayView(argv[1]) == "--installer-check") return 0;
+    if (argc == 3 && QByteArrayView(argv[1]) == "--uninstall-cleanup") {
+        QCoreApplication app(argc, argv);
+        app.setApplicationName(productName);
+        // Qt IFW also undoes operations when installation is rolled back.
+        if (!QFileInfo(app.arguments().at(2)).isFile()) return 0;
+        return removeProfile();
+    }
+#endif
     QApplication app(argc, argv);
     QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)

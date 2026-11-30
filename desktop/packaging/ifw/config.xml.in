@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Installer>
+    <Name>Ancient Pulse</Name>
+    <Version>@PROJECT_VERSION@</Version>
+    <Title>Ancient Pulse</Title>
+    <Publisher>deexsed</Publisher>
+    <TargetDir>@HomeDir@/AppData/Local/Programs/Ancient Pulse</TargetDir>
+    <StartMenuDir>Ancient Pulse</StartMenuDir>
+    <InstallerApplicationIcon>ancient-pulse</InstallerApplicationIcon>
+    <Logo>logo.png</Logo>
+    <Watermark>watermark.png</Watermark>
+    <WizardStyle>Classic</WizardStyle>
+    <WizardShowPageList>false</WizardShowPageList>
+    <StyleSheet>style.qss</StyleSheet>
+    <TitleColor>#ebf1fc</TitleColor>
+    <WizardDefaultWidth>655</WizardDefaultWidth>
+    <WizardDefaultHeight>420</WizardDefaultHeight>
+    <MaintenanceToolName>AncientPulseUninstall</MaintenanceToolName>
+    <MaintenanceToolAlias>Ancient Pulse Uninstall</MaintenanceToolAlias>
+    <DisableAuthorizationFallback>true</DisableAuthorizationFallback>
+    <RemoveTargetDir>false</RemoveTargetDir>
+    <RunProgram>@TargetDir@/@CMAKE_INSTALL_BINDIR@/AncientPulse.exe</RunProgram>
+    <RunProgramDescription>Launch Ancient Pulse</RunProgramDescription>
+</Installer>

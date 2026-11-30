@@ -1,0 +1,17 @@
+function Component() {
+    component.addStopProcessForUpdateRequest("AncientPulse.exe");
+}
+
+Component.prototype.createOperations = function() {
+    component.createOperations();
+    const executable = "@TargetDir@/@CMAKE_INSTALL_BINDIR@/AncientPulse.exe";
+    const uninstaller = "@TargetDir@/AncientPulseUninstall.exe";
+    component.addOperation("CreateShortcut", executable, "@StartMenuDir@/Ancient Pulse.lnk",
+        "workingDirectory=@TargetDir@", "description=Dota 2 match telemetry");
+    component.addOperation("CreateShortcut", uninstaller,
+        "@StartMenuDir@/Uninstall Ancient Pulse.lnk", "arguments=--start-uninstaller",
+        "workingDirectory=@TargetDir@");
+    component.addOperation("Execute", executable, "--installer-check",
+        "UNDOEXECUTE", executable, "--uninstall-cleanup", uninstaller,
+        "errormessage=Could not clean up the Ancient Pulse profile. Quit Ancient Pulse from the system tray and check that the Dota 2 GSI folder is writable.");
+};

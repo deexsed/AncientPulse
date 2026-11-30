@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package>
+    <DisplayName>Ancient Pulse</DisplayName>
+    <Description>Dota 2 match telemetry and ESP32 display companion</Description>
+    <Version>@PROJECT_VERSION@</Version>
+    <ReleaseDate>@package_date@</ReleaseDate>
+    <Default>true</Default>
+    <ForcedInstallation>true</ForcedInstallation>
+    <Script>install.qs</Script>
+</Package>

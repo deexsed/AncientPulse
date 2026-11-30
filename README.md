@@ -4,6 +4,16 @@ Windows-приложение принимает GSI из Dota 2, показыв�
 
 ![Экран матча Ancient Pulse](docs/dashboard.png)
 
+## Установка на Windows
+
+Скачайте `AncientPulse-*-Windows-*-Setup.exe` из раздела [Releases](../../releases). Установщик включает библиотеки Qt, QML-модули и драйвер SQLite. По умолчанию программа устанавливается для текущего пользователя.
+
+![Пиксельный мастер установки Ancient Pulse](docs/installer.png)
+
+Запустите **Ancient Pulse** из меню **Пуск**. Чтобы выйти из программы, выберите **Quit** в меню значка в трее.
+
+Для удаления откройте **Параметры → Приложения → Установленные приложения** или запустите **Uninstall Ancient Pulse** из меню **Пуск**. Деинсталлятор удаляет программу, ярлыки, запись автозапуска, историю, настройки и кэш в `%LOCALAPPDATA%\Ancient Pulse`, а также принадлежащие приложению конфиги GSI. Экспортированные CSV вне папки профиля и настройки на ESP32 сохраняются.
+
 ## Подключение
 
 Распиновка для семиконтактного модуля GMT028-05 V1.1. Подключайте по маркировке на модуле при отключённом USB.
@@ -29,21 +39,22 @@ SCL и SDA на этом модуле обозначают линии SPI. Ко�
 3. ESP32 можно подключить позже. Для первой привязки подключите устройство по USB. На вкладке **Device** считайте параметры с платы, сохраните сеть Wi-Fi 2,4 ГГц и настройки экрана. Приложение отдаёт приоритет USB, переключается на обнаруженное устройство по Wi-Fi при отключении кабеля и возвращается на USB при его подключении. ESP32 можно питать от другого устройства.
 4. При закрытии окна приложение продолжает работать в трее. Запуск с Windows включается на вкладке **Device**.
 
-Сборка вне Qt Creator с тем же комплектом. Замените пути, если Qt установлен в другом каталоге.
+### Сборка приложения и установщика
+
+Установите Qt 6.12 LLVM-MinGW 64-bit, Ninja и Qt Installer Framework 4.11. Замените пути, если Qt установлен в другом каталоге.
 
 ~~~powershell
 $qt = 'C:/Qt/6.12.0/llvm-mingw_64'
 $llvm = 'C:/Qt/Tools/llvm-mingw2217_64/bin'
+$env:QT_IFW_ROOT = 'C:/Qt/Tools/QtInstallerFramework/4.11'
 $env:PATH = "$qt/bin;$llvm;$env:PATH"
-cmake -S desktop -B build/desktop-llvm -G Ninja -DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe -DCMAKE_C_COMPILER="$llvm/clang.exe" -DCMAKE_CXX_COMPILER="$llvm/clang++.exe" -DCMAKE_PREFIX_PATH=$qt -DCMAKE_BUILD_TYPE=Release
-cmake --build build/desktop-llvm
-ctest --test-dir build/desktop-llvm --output-on-failure
-cmake -E make_directory build/windows
-cmake -E copy build/desktop-llvm/AncientPulse.exe build/windows/AncientPulse.exe
-& "$qt/bin/windeployqt.exe" --debug --qmldir desktop/qml build/windows/AncientPulse.exe
+cmake -S desktop -B build/ancient-pulse -G Ninja -DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe -DCMAKE_C_COMPILER="$llvm/clang.exe" -DCMAKE_CXX_COMPILER="$llvm/clang++.exe" -DCMAKE_PREFIX_PATH=$qt -DCMAKE_BUILD_TYPE=Release
+cmake --build build/ancient-pulse
+ctest --test-dir build/ancient-pulse --output-on-failure
+cmake --build build/ancient-pulse --target windows_installer
 ~~~
 
-В комплекте Qt 6.12 LLVM-MinGW на этой машине `windeployqt` помечает поставляемые плагины как debug. Флаг относится к выбору плагинов Qt. Приложение в команде выше собирается в Release.
+Цель `windows_installer` запускает `qdeploy`, собирает офлайн-установщик и создаёт контрольную сумму SHA-256. Оба файла появляются в `build/ancient-pulse/windows/Release/`. Для переносимой сборки запустите цель `qdeploy` и открывайте `windows/Release/runtime/bin/AncientPulse.exe` из каталога сборки. [Развёртывание Qt](https://doc.qt.io/qt-6/cmake-deployment.html) · [Qt Installer Framework](https://doc.qt.io/qtinstallerframework/)
 
 ### Прошивка ESP32-C3
 

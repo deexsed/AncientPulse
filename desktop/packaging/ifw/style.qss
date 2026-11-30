@@ -1,0 +1,54 @@
+QWidget {
+    color: #ebf1fc;
+    background-color: #0b1019;
+    selection-background-color: #6fb8f7;
+    selection-color: #0b1019;
+}
+
+QLabel {
+    background-color: transparent;
+}
+
+QPushButton, QLineEdit, QAbstractItemView, QTextEdit, QProgressBar {
+    background-color: #131d2c;
+    border: 2px solid #3a506b;
+    padding: 4px;
+}
+
+QPushButton {
+    min-height: 21px;
+    min-width: 74px;
+    padding: 3px 10px;
+}
+
+QPushButton:default {
+    border-color: #6fb8f7;
+}
+
+QPushButton:hover {
+    background-color: #243950;
+}
+
+QPushButton:pressed {
+    background-color: #293b52;
+}
+
+QPushButton:focus, QLineEdit:focus, QAbstractItemView:focus {
+    border-color: #f8cc76;
+}
+
+QPushButton:disabled {
+    color: #96a8c2;
+    border-color: #293b52;
+    background-color: #0b1019;
+}
+
+QProgressBar {
+    text-align: center;
+}
+
+QProgressBar::chunk {
+    background-color: #6fb8f7;
+    width: 8px;
+    margin: 1px;
+}

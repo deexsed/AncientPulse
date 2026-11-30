@@ -49,6 +49,10 @@ qt_add_resources(AncientPulse "templates"
     FILES "${gsi_template}"
 )
 
+if(WIN32)
+    include(packaging/Windows.cmake)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     qt_add_executable(tracker_desktop_tests

@@ -1,4 +1,5 @@
 #include "steam_config.h"
+#include "profile_settings.h"
 
 #include <QDir>
 #include <QFile>
@@ -18,7 +19,29 @@ const QRegularExpression tokenRe(R"re("token"\s+"([A-Za-z0-9]{16,64})")re");
 const QRegularExpression uriRe(R"re(("uri"\s+")[^"\r\n]+("))re");
 const QRegularExpression dataRe(R"re(("data"\s*\{)([^{}]*)(\}))re");
 const QRegularExpression eventsRe(R"re("events"\s+"([^"\r\n]*)")re");
+constexpr auto installedConfigsKey = "steam/installedGsiFiles";
+constexpr auto configSuffix = "/game/dota/cfg/gamestate_integration/gamestate_integration_ancient_pulse.cfg";
 
+bool hasTrackerHeader(const QByteArray &content)
+{
+    const auto lineEnd = content.indexOf('\n');
+    const auto header = (lineEnd < 0 ? content : content.first(lineEnd)).trimmed();
+    return header == "\"Ancient Pulse\"";
+}
+
+void rememberConfig(const QString &path, const QByteArray &content)
+{
+    if (!hasTrackerHeader(content)) return;
+    const auto absolutePath = QFileInfo(path).absoluteFilePath();
+    if (!absolutePath.endsWith(configSuffix, Qt::CaseInsensitive)) return;
+    auto settings = profileSettings();
+    auto paths = settings.value(installedConfigsKey).toStringList();
+    if (!paths.contains(absolutePath, Qt::CaseInsensitive)) {
+        paths.append(absolutePath);
+        settings.setValue(installedConfigsKey, paths);
+        settings.sync();
+    }
+}
 }
 
 SteamConfig SteamConfig::locate()
@@ -51,6 +74,34 @@ SteamConfig SteamConfig::locate()
         return config;
     }
     return {};
+}
+
+bool SteamConfig::removeInstalled()
+{
+    auto settings = profileSettings();
+    QStringList paths = settings.value(installedConfigsKey).toStringList();
+    const auto current = locate().path;
+    if (!current.isEmpty() && !paths.contains(current, Qt::CaseInsensitive)) paths.append(current);
+    bool ok = true;
+    for (const auto &path : paths) {
+        const auto normalized = QDir::cleanPath(QDir::fromNativeSeparators(path));
+        const QFileInfo info(normalized);
+        if (!info.isAbsolute() || !normalized.endsWith(configSuffix, Qt::CaseInsensitive) ||
+            !info.isFile() || info.isSymLink()) continue;
+        QFile file(normalized);
+        if (!file.open(QIODevice::ReadOnly)) {
+            qWarning("Could not inspect the Dota 2 GSI config");
+            ok = false;
+            continue;
+        }
+        const auto header = file.readLine(128);
+        file.close();
+        if (hasTrackerHeader(header) && !file.remove()) {
+            qWarning("Could not remove the Dota 2 GSI config");
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 bool SteamConfig::isValidToken(const QByteArray &key)
@@ -99,6 +150,7 @@ bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
     }
     const QByteArray next = text.toUtf8();
     if (next == original) {
+        rememberConfig(path, next);
         token = key;
         return true;
     }
@@ -111,6 +163,7 @@ bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
         *error = QObject::tr("Could not update the Dota 2 config: %1").arg(output.errorString());
         return false;
     }
+    rememberConfig(path, next);
     token = key;
     *changed = true;
     return true;

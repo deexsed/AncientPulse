@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.22)
+
+get_filename_component(config "${OUTPUT_DIR}" NAME)
+set(work_dir "@ifw_work@/${config}")
+file(MAKE_DIRECTORY "${work_dir}/tmp")
+set(ENV{TEMP} "${work_dir}/tmp")
+set(ENV{TMP} "${work_dir}/tmp")
+set(archive_dir "${work_dir}/packages/org.ancientpulse.desktop")
+file(MAKE_DIRECTORY "${archive_dir}/data")
+file(COPY "@ifw_package@/meta" DESTINATION "${archive_dir}")
+set(archive "${archive_dir}/data/runtime.7z")
+file(REMOVE "${archive}")
+file(GLOB payload RELATIVE "${OUTPUT_DIR}/runtime" "${OUTPUT_DIR}/runtime/*")
+execute_process(COMMAND "@ifw_archivegen@" "${archive}" ${payload}
+    WORKING_DIRECTORY "${OUTPUT_DIR}/runtime" COMMAND_ERROR_IS_FATAL ANY)
+
+set(installer "${OUTPUT_DIR}/AncientPulse-@PROJECT_VERSION@-Windows-@CMAKE_SYSTEM_PROCESSOR@-Setup.exe")
+execute_process(COMMAND "@QT_IFW_BINARYCREATOR@" --offline-only
+    --config "@ifw_config@/config.xml" --packages "${work_dir}/packages" "${installer}"
+    COMMAND_ERROR_IS_FATAL ANY)
+file(SHA256 "${installer}" digest)
+get_filename_component(filename "${installer}" NAME)
+file(WRITE "${installer}.sha256" "${digest}  ${filename}\n")
