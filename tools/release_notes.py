@@ -21,6 +21,7 @@ if not re.search(rf"(?m)^project\(AncientPulse VERSION {re.escape(tag[1])}\s", c
     parser.error(f"the desktop project version must be {tag[1]}")
 
 changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+changelog = re.sub(r"(?:^\[[^\]\n]+\]:[^\n]+\n?)+\s*\Z", "", changelog, flags=re.MULTILINE)
 section = re.compile(rf"^##[ \t]+\[{re.escape(args.tag)}\](?:[ \t]+-[ \t]+[^\n]+)?[ \t]*\n"
                      r"(.*?)(?=^##[ \t]|\Z)", re.MULTILINE | re.DOTALL)
 matches = section.findall(changelog)

@@ -58,7 +58,7 @@ cmake --build build/ancient-pulse --target windows_installer
 
 ### Публикация на GitHub
 
-Добавьте в [CHANGELOG.md](CHANGELOG.md) раздел с точным именем будущего тега, например `## [0.1.0-beta]`. Числовая часть тега должна совпадать с версией в `desktop/CMakeLists.txt`. После отправки тега вида `0.1.0-beta` или `0.1.0-rc.1` GitHub Actions опубликует pre-release с Windows-установщиком и [архивом прошивки ESP32-C3](docs/firmware-release.md).
+Записывайте изменения в секцию `Unreleased` файла [CHANGELOG.md](CHANGELOG.md). Перед выпуском перенесите их в датированную секцию с точным именем будущего тега в квадратных скобках и обновите ссылки сравнения в конце файла. Числовая часть тега должна совпадать с версией в `desktop/CMakeLists.txt`. После отправки тега вида `0.1.0-beta` или `0.1.0-rc.1` GitHub Actions опубликует pre-release с Windows-установщиком и [архивом прошивки ESP32-C3](docs/firmware-release.md).
 
 ### Прошивка ESP32-C3
 
