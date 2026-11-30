@@ -1,4 +1,5 @@
 #include "tracker_session.h"
+#include "profile_settings.h"
 
 #include <QCoreApplication>
 #include <QClipboard>
@@ -159,15 +160,27 @@ QSettings startRegistry()
     return QSettings("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", QSettings::NativeFormat);
 }
 
+QByteArray newToken()
+{
+    QByteArray token;
+    for (int i = 0; i < 4; ++i) {
+        token.append(QByteArray::number(QRandomGenerator::system()->generate64(), 16).rightJustified(16, '0'));
+    }
+    return token;
+}
 }
 
 TrackerSession::TrackerSession(const QString &directory)
-    : history_(QDir(directory).filePath("matches.sqlite")), steam_(SteamConfig::locate())
+    : history_(QDir(directory).filePath("matches.sqlite"))
 {
     clock_.start();
     autostart_ = startRegistry().contains("AncientPulse");
-    listening_ = ingress_.listen();
-    connect(&device_, &DeviceLink::claimed, this, &TrackerSession::installConfig);
+    auto settings = profileSettings();
+    setupComplete_ = settings.value("gsi/setupComplete", false).toBool();
+    localToken_ = settings.value("gsi/token").toByteArray();
+    if (!SteamConfig::isValidToken(localToken_)) localToken_.clear();
+    device_.setToken(settings.value("device/token").toByteArray());
+    connect(&device_, &DeviceLink::claimed, this, &TrackerSession::pairDevice);
     connect(&device_, &DeviceLink::changed, this, &TrackerSession::refreshStatus);
     connect(&device_, &DeviceLink::settingsLoaded, this, [this](const QJsonObject &settings) {
         if (settings.isEmpty()) {
@@ -181,7 +194,7 @@ TrackerSession::TrackerSession(const QString &directory)
     });
     connect(&device_, &DeviceLink::operationFinished, this, [this](bool ok, const QString &message) {
         const auto provisioned = std::exchange(recoveryToken_, {});
-        if (ok && !provisioned.isEmpty()) installConfig(provisioned);
+        if (ok && !provisioned.isEmpty()) pairDevice(provisioned);
         progress_ = -1;
         setOperation(ok, message);
     });
@@ -190,22 +203,58 @@ TrackerSession::TrackerSession(const QString &directory)
         refreshStatus();
     });
     connect(&ingress_, &GsiServer::snapshotReceived, this, &TrackerSession::acceptSnapshot);
-    if (!steam_.token.isEmpty() && listening_) installConfig(steam_.token);
-    else configStatus_ = steam_.path.isEmpty() ? tr("Dota 2 was not found in Steam") : tr("Connect your ESP32 over USB to pair it");
+    configureGsi();
+}
+
+void TrackerSession::configureGsi()
+{
+    steam_ = SteamConfig::locate();
+    if (device_.token().isEmpty()) {
+        // Before standalone setup, the installed config held the paired ESP32 token.
+        const auto previous = localToken_.isEmpty() && !steam_.token.isEmpty()
+            ? steam_.token : steam_.previousDeviceToken;
+        if (!previous.isEmpty()) pairDevice(previous);
+    }
+    if (localToken_.isEmpty() && !steam_.path.isEmpty()) {
+        localToken_ = steam_.token.isEmpty() ? newToken() : steam_.token;
+        profileSettings().setValue("gsi/token", localToken_);
+    }
+    ingress_.setToken(localToken_);
+    if (!listening_) listening_ = ingress_.listen();
+
+    configReady_ = false;
+    if (steam_.path.isEmpty()) {
+        configStatus_ = tr("Dota 2 was not found in Steam.");
+    } else if (!listening_) {
+        configStatus_ = tr("Local port 8080 is unavailable.");
+    } else {
+        bool changed = false;
+        configReady_ = steam_.install(localToken_, &changed, &configStatus_);
+        if (configReady_) {
+            configStatus_ = changed ? tr("GSI configured. Restart Dota 2 if it is running.")
+                                    : tr("GSI config installed");
+        }
+    }
     refreshStatus();
 }
 
-void TrackerSession::installConfig(const QByteArray &token)
+void TrackerSession::pairDevice(const QByteArray &token)
 {
     device_.setToken(token);
-    ingress_.setToken(token);
-    if (!listening_) return;
-    bool changed = false;
-    QString error;
-    if (steam_.install(token, &changed, &error)) {
-        configStatus_ = changed ? tr("GSI configured. Restart Dota 2 if it is running.") : tr("GSI config installed");
-    } else configStatus_ = error;
-    refreshStatus();
+    profileSettings().setValue("device/token", token);
+}
+
+void TrackerSession::completeSetup()
+{
+    if (setupComplete_ || receivedCount_ == 0) return;
+    setupComplete_ = true;
+    auto settings = profileSettings();
+    settings.setValue("gsi/setupComplete", true);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        setOperation(false, tr("Could not save first-run setup completion."));
+    }
+    emit setupCompleteChanged();
 }
 
 void TrackerSession::refreshStatus()
@@ -221,7 +270,8 @@ void TrackerSession::refreshStatus()
         {"gsiAge", gsiAge}, {"deliveredAge", delivered}, {"channel", device_.lastChannel()},
         {"selectedChannel", device_.selectedChannel()}, {"gameLive", !match_.isEmpty()},
         {"receivedCount", receivedCount_}, {"deliveredCount", device_.deliveredCount()},
-        {"listening", listening_}, {"config", configStatus_}, {"operation", operation_},
+        {"listening", listening_}, {"config", configStatus_}, {"configReady", configReady_},
+        {"dotaFound", !steam_.path.isEmpty()}, {"operation", operation_},
         {"operationOk", operationOk_}, {"progress", progress_}, {"database", history_.isOpen()},
         {"autostart", autostart_}};
     if (next != status_) {
@@ -236,8 +286,9 @@ void TrackerSession::acceptSnapshot(const QJsonObject &snapshot, const QByteArra
     ++receivedCount_;
     history_.accept(snapshot, lastPacket_ + 1);
     const auto net = history_.netWorth();
-    device_.submit(GsiServer::withNetWorthEstimate(snapshot, packet, net.estimated ? net.gold : -1));
-    configStatus_ = tr("GSI config active");
+    auto outgoing = GsiServer::forDevice(snapshot, packet, device_.token(), net.estimated ? net.gold : -1);
+    if (!outgoing.isEmpty()) device_.submit(std::move(outgoing));
+    if (configReady_) configStatus_ = tr("GSI config active");
     const auto map = snapshot.value("map").toObject();
     const auto player = snapshot.value("player").toObject();
     const auto hero = snapshot.value("hero").toObject();
@@ -349,12 +400,7 @@ void TrackerSession::savePreferences(const QVariantMap &changes, const QString &
     auto json = QJsonObject::fromVariantMap(changes);
     if (json.value("password").toString().isEmpty()) json.remove("password");
     if (!key.isEmpty()) {
-        recoveryToken_ = steam_.token;
-        if (recoveryToken_.isEmpty()) {
-            for (int i = 0; i < 4; ++i) {
-                recoveryToken_.append(QByteArray::number(QRandomGenerator::system()->generate64(), 16).rightJustified(16, '0'));
-            }
-        }
+        recoveryToken_ = device_.token().isEmpty() ? newToken() : device_.token();
         json.insert("token", QString::fromLatin1(recoveryToken_));
     }
     setOperation(true, tr("Saving settings…"));

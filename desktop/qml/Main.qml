@@ -9,6 +9,7 @@ ApplicationWindow {
     required property var session
     required property bool canHide
     property int section: 0
+    property bool setupPrompted: false
     readonly property var status: session.status
     readonly property bool linked: !!status.selectedChannel
     readonly property bool gsi: status.gsiAge >= 0 && status.gsiAge < 8
@@ -29,6 +30,24 @@ ApplicationWindow {
     palette.highlightedText: Theme.background
     palette.mid: Theme.border
     palette.placeholderText: Theme.muted
+
+    function maybeOpenSetup() {
+        if (visible && !setupPrompted && !session.setupComplete) {
+            setupPrompted = true
+            setup.open()
+        }
+    }
+
+    Component.onCompleted: Qt.callLater(maybeOpenSetup)
+    onVisibleChanged: if (visible) Qt.callLater(maybeOpenSetup)
+
+    SetupWizard {
+        id: setup
+        parent: Overlay.overlay
+        session: window.session
+        onOpenDevice: window.section = 2
+        onOpenLiveMatch: window.section = 0
+    }
 
     onClosing: close => {
         if (canHide) {
@@ -117,9 +136,16 @@ ApplicationWindow {
         anchors.fill: parent
         anchors.margins: window.compact ? 14 : 24
         currentIndex: window.section
-        MatchPage { session: window.session; onOpenDevice: window.section = 2 }
+        MatchPage {
+            session: window.session
+            onOpenDevice: window.section = 2
+            onOpenSetup: setup.open()
+        }
         HistoryPage { session: window.session }
-        DevicePage { session: window.session }
+        DevicePage {
+            session: window.session
+            onOpenSetup: setup.open()
+        }
     }
 
     footer: Pane {

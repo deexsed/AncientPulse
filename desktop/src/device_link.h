@@ -14,6 +14,7 @@ class DeviceLink final : public QObject
 public:
     explicit DeviceLink(QObject *parent = nullptr);
     void setToken(const QByteArray &token);
+    const QByteArray &token() const { return token_; }
     void submit(QByteArray packet);
     QString status() const;
     QString selectedChannel() const;

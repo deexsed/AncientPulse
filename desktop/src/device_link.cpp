@@ -65,6 +65,7 @@ void DeviceLink::setToken(const QByteArray &token)
 {
     if (token_ == token || !validToken(token)) return;
     token_ = token;
+    pending_.clear();
     wifiSeen_ = -20000;
     nextProbe_ = 0;
     challenge_.clear();
@@ -267,8 +268,13 @@ void DeviceLink::wifiData()
     networkBusy_ = true;
     const auto frame = std::exchange(pending_, {});
     auto *reply = network_.post(requestFor(wifi_, "/gsi", 1100), frame);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, frame] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, frame, token = token_] {
         networkBusy_ = false;
+        if (token != token_) {
+            reply->deleteLater();
+            pump();
+            return;
+        }
         if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
             recordDelivery("Wi-Fi");
         } else {

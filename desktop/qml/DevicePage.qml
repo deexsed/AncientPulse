@@ -8,6 +8,7 @@ import AncientPulse
 ScrollView {
     id: page
     required property var session
+    signal openSetup()
     readonly property var status: session.status
     contentWidth: availableWidth
     clip: true
@@ -74,11 +75,15 @@ ScrollView {
                     overflow: PixelText.Wrap
                     color: page.status.listening ? Theme.muted : Theme.red
                     text: page.status.listening ? qsTr("GSI listener · 127.0.0.1:8080")
-                                                : qsTr("Port 8080 is in use. Close the other GSI bridge and restart Tracker.")
+                                                : qsTr("Local port 8080 is unavailable. Close the other GSI bridge and check again in Dota 2 setup.")
                 }
                 HudText {
                     Layout.fillWidth: true; overflow: PixelText.Wrap
                     text: page.status.config
+                }
+                PixelButton {
+                    text: qsTr("Dota 2 setup")
+                    onClicked: page.openSetup()
                 }
                 RowLayout {
                     Layout.fillWidth: true

@@ -18,6 +18,7 @@ const QRegularExpression tokenRe(R"re("token"\s+"([A-Za-z0-9]{16,64})")re");
 const QRegularExpression uriRe(R"re(("uri"\s+")[^"\r\n]+("))re");
 const QRegularExpression dataRe(R"re(("data"\s*\{)([^{}]*)(\}))re");
 const QRegularExpression eventsRe(R"re("events"\s+"([^"\r\n]*)")re");
+
 }
 
 SteamConfig SteamConfig::locate()
@@ -40,11 +41,22 @@ SteamConfig SteamConfig::locate()
         const auto manifest = installDir.match(QString::fromUtf8(read(QDir(apps).filePath("appmanifest_570.acf"))));
         const QString folder = QDir(apps).filePath("common/" + manifest.captured(1) + "/game/dota/cfg");
         if (!manifest.hasMatch() || !QFileInfo(folder).isDir()) continue;
-        SteamConfig config{QDir(folder).filePath("gamestate_integration/gamestate_integration_ancient_pulse.cfg"), {}};
+        const QDir integration(QDir(folder).filePath("gamestate_integration"));
+        SteamConfig config{integration.filePath("gamestate_integration_ancient_pulse.cfg"), {}, {}};
         config.token = tokenRe.match(QString::fromUtf8(read(config.path))).captured(1).toLatin1();
+        const auto previous = read(integration.filePath("gamestate_integration_gsistat_tracker.cfg"));
+        if (previous.startsWith("\"GSIstat Tracker\"")) {
+            config.previousDeviceToken = tokenRe.match(QString::fromUtf8(previous)).captured(1).toLatin1();
+        }
         return config;
     }
     return {};
+}
+
+bool SteamConfig::isValidToken(const QByteArray &key)
+{
+    static const QRegularExpression validToken(QStringLiteral("\\A[A-Za-z0-9]{16,64}\\z"));
+    return validToken.match(QString::fromLatin1(key)).hasMatch();
 }
 
 bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
@@ -54,8 +66,8 @@ bool SteamConfig::install(const QByteArray &key, bool *changed, QString *error)
         *error = QObject::tr("Could not find the Dota 2 Steam installation.");
         return false;
     }
-    if (!QRegularExpression("^[A-Za-z0-9]{16,64}$").match(QString::fromLatin1(key)).hasMatch()) {
-        *error = QObject::tr("ESP32 pairing is required.");
+    if (!isValidToken(key)) {
+        *error = QObject::tr("The local GSI token is invalid.");
         return false;
     }
     const auto original = read(path);

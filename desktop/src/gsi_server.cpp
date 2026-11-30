@@ -12,6 +12,16 @@ constexpr qsizetype MaxBody = 256 * 1024;
 constexpr qsizetype MaxDevice = 16 * 1024;
 constexpr qsizetype ObjectiveEventLimit = 16;
 
+QByteArray encodeDevicePacket(QJsonObject &snapshot)
+{
+    auto wire = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+    if (wire.size() > MaxDevice && snapshot.contains("events")) {
+        snapshot.remove("events");
+        wire = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+    }
+    return wire.size() <= MaxDevice ? wire : QByteArray();
+}
+
 QJsonArray objectiveEvents(const QJsonArray &events)
 {
     QMap<QPair<int, QString>, QJsonObject> ordered;
@@ -95,6 +105,21 @@ QByteArray GsiServer::withNetWorthEstimate(const QJsonObject &snapshot, const QB
     enriched.insert("player", player);
     const auto wire = QJsonDocument(enriched).toJson(QJsonDocument::Compact);
     return wire.size() <= MaxDevice ? wire : packet;
+}
+
+QByteArray GsiServer::forDevice(const QJsonObject &snapshot, const QByteArray &packet,
+                              const QByteArray &deviceToken, int estimatedGold)
+{
+    if (deviceToken.isEmpty()) return {};
+    const auto token = QString::fromLatin1(deviceToken);
+    if (snapshot.value("auth").toObject().value("token").toString() == token) {
+        return withNetWorthEstimate(snapshot, packet, estimatedGold);
+    }
+
+    auto outgoing = snapshot;
+    outgoing.insert("auth", QJsonObject{{"token", token}});
+    const auto frame = encodeDevicePacket(outgoing);
+    return frame.isEmpty() ? frame : withNetWorthEstimate(outgoing, frame, estimatedGold);
 }
 
 void GsiServer::acceptConnections()
@@ -185,12 +210,8 @@ void GsiServer::acceptConnections()
                 }
                 if (!objectiveEvents_.isEmpty()) packet.insert("events", objectiveEvents_);
             }
-            QByteArray wire = QJsonDocument(packet).toJson(QJsonDocument::Compact);
-            if (wire.size() > MaxDevice && packet.contains("events")) {
-                packet.remove("events");
-                wire = QJsonDocument(packet).toJson(QJsonDocument::Compact);
-            }
-            if (wire.size() > MaxDevice) {
+            const auto wire = encodeDevicePacket(packet);
+            if (wire.isEmpty()) {
                 finish("413 Content Too Large");
                 return;
             }

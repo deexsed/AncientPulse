@@ -18,12 +18,14 @@ class TrackerSession final : public QObject
     Q_PROPERTY(QVariantList liveEvents READ liveEvents NOTIFY liveEventsChanged)
     Q_PROPERTY(QVariantList trend READ trend NOTIFY trendChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY preferencesChanged)
+    Q_PROPERTY(bool setupComplete READ setupComplete NOTIFY setupCompleteChanged)
 
 public:
     explicit TrackerSession(const QString &directory);
     QVariantMap status() const { return status_; }
     QVariantMap match() const { return match_; }
     QVariantMap preferences() const { return preferences_; }
+    bool setupComplete() const { return setupComplete_; }
     LoadoutModel *abilities() { return &abilities_; }
     LoadoutModel *items() { return &items_; }
     QVariantList liveEvents() const { return liveEvents_; }
@@ -40,6 +42,8 @@ public:
     Q_INVOKABLE void exportMatch(const QString &matchId, const QUrl &file);
     Q_INVOKABLE void copyDiagnostics() const;
     Q_INVOKABLE void setAutostart(bool enabled);
+    Q_INVOKABLE void configureGsi();
+    Q_INVOKABLE void completeSetup();
 
 signals:
     void statusChanged();
@@ -47,9 +51,10 @@ signals:
     void liveEventsChanged();
     void trendChanged();
     void preferencesChanged();
+    void setupCompleteChanged();
 
 private:
-    void installConfig(const QByteArray &token);
+    void pairDevice(const QByteArray &token);
     void refreshStatus();
     void acceptSnapshot(const QJsonObject &snapshot, const QByteArray &packet);
     void setOperation(bool ok, const QString &message);
@@ -67,10 +72,11 @@ private:
     QVariantList liveEvents_, trend_;
     LoadoutModel abilities_, items_;
     QMap<int, Minute> minutes_;
-    QByteArray recoveryToken_;
+    QByteArray localToken_, recoveryToken_;
     QString configStatus_, operation_;
     qint64 lastPacket_ = -1;
     quint64 receivedCount_ = 0;
     int progress_ = -1, trendGeneration_ = 0;
     bool listening_ = false, operationOk_ = true, autostart_ = false;
+    bool configReady_ = false, setupComplete_ = false;
 };

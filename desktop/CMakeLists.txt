@@ -29,6 +29,7 @@ qt_add_qml_module(AncientPulse
     QML_FILES qml/Main.qml qml/MatchPage.qml qml/HistoryPage.qml qml/DevicePage.qml qml/Panel.qml
               qml/Theme.qml qml/VitalBar.qml qml/LoadoutSlot.qml qml/EconomyChart.qml
               qml/EventFeed.qml qml/HudText.qml qml/HistoryChart.qml
+              qml/SetupWizard.qml
               qml/PixelFrame.qml qml/PixelButton.qml qml/PixelField.qml qml/PixelComboBox.qml
               qml/PixelCheckBox.qml qml/PixelSpinBox.qml
 )
@@ -56,6 +57,8 @@ if(BUILD_TESTING)
     )
     target_include_directories(tracker_desktop_tests PRIVATE src ../protocol)
     target_link_libraries(tracker_desktop_tests PRIVATE Qt6::Network Qt6::Sql)
+    qt_add_resources(tracker_desktop_tests "test_templates" PREFIX "/config" BASE "../config"
+        FILES "${gsi_template}")
     add_test(NAME tracker_desktop COMMAND tracker_desktop_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/../protocol/fixtures/match.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/../firmware/main/dota_icons.bin")
@@ -63,6 +66,9 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
     add_test(NAME desktop_objectives COMMAND tracker_desktop_tests --objectives-only
         "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
+    add_test(NAME desktop_setup COMMAND tracker_desktop_tests --setup-only
+        "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
+
     add_test(NAME desktop_history COMMAND tracker_desktop_tests --history-only
         "${CMAKE_CURRENT_SOURCE_DIR}/../temp")
     qt_add_executable(pixel_text_tests

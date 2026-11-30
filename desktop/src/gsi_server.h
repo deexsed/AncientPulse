@@ -15,6 +15,8 @@ public:
     void setToken(QByteArray token);
     static QJsonObject snapshotForDevice(const QJsonObject &full);
     static QByteArray withNetWorthEstimate(const QJsonObject &snapshot, const QByteArray &packet, int gold);
+    static QByteArray forDevice(const QJsonObject &snapshot, const QByteArray &packet,
+                                const QByteArray &deviceToken, int estimatedGold);
 
 signals:
     void snapshotReceived(const QJsonObject &snapshot, const QByteArray &packet);

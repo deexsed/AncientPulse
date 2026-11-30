@@ -58,6 +58,60 @@ int checkNetWorthPacket()
     return 0;
 }
 
+int checkSetup(const QString &temp)
+{
+    if (!QDir().mkpath(temp)) return 90;
+    QTemporaryDir directory(QDir(temp).filePath("first-run-XXXXXX"));
+    if (!directory.isValid()) return 90;
+    SteamConfig config{directory.filePath("gamestate_integration_ancient_pulse.cfg"), {}, {}};
+    const QByteArray localToken = QByteArray(64, 'a');
+    const QByteArray deviceToken = QByteArray(64, 'b');
+    QString error;
+    bool changed = false;
+    if (!config.install(localToken, &changed, &error) || !changed) return 91;
+    QFile file(config.path);
+    if (!file.open(QIODevice::ReadOnly)) return 92;
+    const auto content = file.readAll();
+    file.close();
+    if (!content.contains(localToken) || !content.contains("http://127.0.0.1:8080/gsi") ||
+        content.contains("REPLACE_WITH_YOUR_GSI_TOKEN")) return 92;
+    if (!config.install(localToken, &changed, &error) || changed) return 93;
+
+    const auto encode = [](const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); };
+    const auto snapshotFor = [](const QByteArray &token) {
+        return QJsonObject{{"auth", QJsonObject{{"token", QString::fromLatin1(token)}}},
+                           {"player", QJsonObject{{"gold", 100}}}};
+    };
+    GsiServer server;
+    server.setToken(config.token);
+    if (!server.listen(0)) return 94;
+    QJsonObject accepted;
+    QByteArray packet;
+    QObject::connect(&server, &GsiServer::snapshotReceived, [&](const QJsonObject &snapshot, const QByteArray &wire) {
+        accepted = snapshot;
+        packet = wire;
+    });
+    if (!post(server.serverPort(), encode(snapshotFor(deviceToken))).startsWith("HTTP/1.1 403") ||
+        !accepted.isEmpty()) return 95;
+    if (!post(server.serverPort(), encode(snapshotFor(localToken))).startsWith("HTTP/1.1 200") ||
+        accepted != snapshotFor(localToken)) return 96;
+    if (!GsiServer::forDevice(accepted, packet, {}, 200).isEmpty()) return 97;
+    if (GsiServer::forDevice(accepted, packet, localToken, -1) != packet) return 98;
+
+    auto expected = snapshotFor(deviceToken);
+    expected.insert("player", QJsonObject{{"gold", 100}, {"net_worth_estimate", 200}});
+    if (GsiServer::forDevice(accepted, packet, deviceToken, 200) != encode(expected)) return 99;
+
+    auto large = snapshotFor(QByteArray(16, 'a'));
+    large.insert("events", QJsonArray{QJsonObject{{"event_type", "roshan_killed"}, {"game_time", 350}}});
+    large.insert("hero", QJsonObject{{"name", QString(16000, 'x')}});
+    const auto padding = 16 * 1024 - encode(large).size();
+    large.insert("hero", QJsonObject{{"name", QString(16000 + padding, 'x')}});
+    const auto bounded = GsiServer::forDevice(large, encode(large), deviceToken, -1);
+    if (bounded.isEmpty() || bounded.size() > 16 * 1024 || bounded.contains("roshan_killed")) return 100;
+    return 0;
+}
+
 int checkObjectivePacket(const QString &temp)
 {
     if (!QDir().mkpath(temp)) return 71;
@@ -69,7 +123,7 @@ int checkObjectivePacket(const QString &temp)
     file.write("\"Probe\"\n{\n\"uri\" \"old\"\n\"auth\" { \"token\" \"GSIstatExampleToken\" }\n"
                "\"data\" { \"map\" \"1\" \"events\" \"0\" }\n}\n");
     file.close();
-    SteamConfig config{path, {}};
+    SteamConfig config{path, {}, {}};
     QString error;
     bool changed = false;
     if (!config.install("GSIstatExampleToken", &changed, &error) || !changed) return 73;
@@ -320,6 +374,7 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
     if (argc == 3 && app.arguments().at(1) == "--history-only") return checkHistory(app.arguments().at(2));
+    if (argc == 3 && app.arguments().at(1) == "--setup-only") return checkSetup(app.arguments().at(2));
     if (argc == 3 && app.arguments().at(1) == "--objectives-only") return checkObjectivePacket(app.arguments().at(2));
     if (argc == 3 && app.arguments().at(1) == "--economy-only") {
         if (const int result = checkNetWorthPacket()) return result;

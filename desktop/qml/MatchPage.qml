@@ -8,6 +8,7 @@ ScrollView {
     id: page
     required property var session
     signal openDevice()
+    signal openSetup()
     readonly property var match: session.match
     readonly property bool active: match.hero !== undefined
     contentWidth: availableWidth
@@ -83,21 +84,24 @@ ScrollView {
                     overflow: PixelText.Wrap
                     color: Theme.muted
                     pixelSize: 13
-                    text: !page.session.status.listening ? qsTr("Free local port 8080 and restart Tracker.")
+                    text: !page.session.status.listening ? qsTr("Free local port 8080, then check again in Dota 2 setup.")
                         : page.session.status.gsiAge < 0 ? page.session.status.config
                         : page.session.status.gsiAge >= 8 ? qsTr("The dashboard will resume when Dota 2 sends fresh data.")
                         : qsTr("Start a match or open a hero demo.")
                 }
                 PixelButton {
                     id: diagnostics
-                    text: qsTr("Open connection diagnostics")
+                    text: page.session.status.gsiAge < 0 ? qsTr("Set up Dota 2") : qsTr("Open connection diagnostics")
                     contentItem: HudText {
                         text: diagnostics.text
                         pixelSize: 13
                         horizontalAlignment: Qt.AlignHCenter
                         Accessible.ignored: true
                     }
-                    onClicked: page.openDevice()
+                    onClicked: {
+                        if (page.session.status.gsiAge < 0) page.openSetup()
+                        else page.openDevice()
+                    }
                 }
             }
         }
